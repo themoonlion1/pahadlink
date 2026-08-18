@@ -1,0 +1,124 @@
+import folium
+from sqlalchemy.orm import Session
+from backend import models
+from backend.agents.hazard import HazardAgent
+
+# Approximate coordinates for towns in Uttarakhand
+TOWN_COORDS = {
+    "Almora": (29.5975, 79.6591),
+    "Dwarahat": (29.7787, 79.4286),
+    "Ranikhet": (29.6408, 79.4324),
+    "Nainital": (29.3919, 79.4542),
+    "Haldwani": (29.2183, 79.5130),
+    "Bageshwar": (29.8377, 79.7706),
+    "Pithoragarh": (29.5829, 80.2091),
+    "Champawat": (29.3333, 80.1000),
+    "Lohaghat": (29.4018, 80.0900),
+    "Kausani": (29.8437, 79.6033),
+    "Mukteshwar": (29.4725, 79.6483),
+    "Bhimtal": (29.3472, 79.5636),
+    "Ramgarh": (29.4500, 79.5500),
+    "Jageshwar": (29.6510, 79.8540),
+    "Sitlakhet": (29.6167, 79.6667),
+    "Didihat": (29.8000, 80.2500),
+    "Munsiyari": (30.0667, 80.2333),
+    "Berinag": (29.8000, 80.0500),
+    "Gangolihat": (29.6667, 80.0333),
+    "Patal Bhuvaneshwar": (29.5833, 80.2000),
+    "Karnaprayag": (30.2667, 79.2167),
+    "Rudraprayag": (30.2833, 78.9833),
+    "Ukhimath": (30.5167, 79.0833),
+    "Chopta": (30.4833, 79.2000),
+    "Gopeshwar": (30.4000, 79.3167),
+    "Joshimath": (30.5667, 79.5667),
+    "Badrinath": (30.7333, 79.4833),
+    "Mana": (30.7667, 79.5000),
+    "Auli": (30.5333, 79.5667),
+    "Dehradun": (30.3165, 78.0322),
+    "Rishikesh": (30.0869, 78.2676),
+    "Haridwar": (29.9457, 78.1642),
+    "Mussoorie": (30.4598, 78.0664),
+    "Dhanaulti": (30.4500, 78.2500),
+    "Chakrata": (30.7000, 77.8500),
+    "Tehri": (30.3833, 78.4833),
+    "Narendranagar": (30.1667, 78.3000),
+    "Pauri": (30.1500, 78.7833),
+    "Srinagar": (30.2167, 78.7833),
+    "Devprayag": (30.1500, 78.6000),
+}
+
+def get_route_risk_data(db: Session):
+    """
+    For each route in the database, compute risk score using HazardAgent.
+    Returns a list of dicts with origin, destination, risk_score, status, and coordinates.
+    """
+    hazard_agent = HazardAgent(db)
+    routes = db.query(models.Route).all()
+    data = []
+    for route in routes:
+        try:
+            risk = hazard_agent.compute_risk_score(route)
+        except Exception as e:
+            print(f"Error computing risk for {route.origin}->{route.destination}: {e}")
+            continue
+        origin_coords = TOWN_COORDS.get(route.origin)
+        dest_coords = TOWN_COORDS.get(route.destination)
+        data.append({
+            "origin": route.origin,
+            "destination": route.destination,
+            "risk_score": risk["risk_score"],
+            "status": risk["status"],
+            "origin_coords": origin_coords,
+            "dest_coords": dest_coords,
+        })
+    return data
+
+def create_risk_map(db: Session):
+    """
+    Build a Folium map centered on Uttarakhand with routes colored by risk.
+    Returns the map object.
+    """
+    m = folium.Map(location=[30.0, 79.5], zoom_start=8)
+
+    # Add all town markers
+    for town, coords in TOWN_COORDS.items():
+        folium.CircleMarker(
+            location=coords,
+            radius=4,
+            color="blue",
+            fill=True,
+            fill_color="blue",
+            fill_opacity=0.6,
+            popup=town,
+        ).add_to(m)
+
+    routes_data = get_route_risk_data(db)
+
+    for route in routes_data:
+        origin_coords = route.get("origin_coords")
+        dest_coords = route.get("dest_coords")
+        if not origin_coords or not dest_coords:
+            continue
+
+        if route["risk_score"] >= 70:
+            color = "red"
+        elif route["risk_score"] >= 40:
+            color = "orange"
+        else:
+            color = "green"
+
+        popup_text = f"{route['origin']} → {route['destination']}<br>Risk: {route['risk_score']} ({route['status']})"
+        folium.PolyLine(
+            locations=[origin_coords, dest_coords],
+            color=color,
+            weight=3,
+            opacity=0.7,
+            popup=popup_text,
+            tooltip=f"{route['origin']}→{route['destination']} risk {route['risk_score']}"
+        ).add_to(m)
+
+    return m
+
+def create_risk_map_html(db: Session) -> str:
+    m = create_risk_map(db)
+    return m._repr_html_()

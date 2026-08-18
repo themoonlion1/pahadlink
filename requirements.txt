@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+streamlit
+requests
+scikit-learn
+pandas
+joblib
+folium
+streamlit-folium
+pytest
+httpx

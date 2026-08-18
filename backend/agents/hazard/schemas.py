@@ -1,0 +1,1 @@
+# Pydantic schemas for hazard (to be added later)

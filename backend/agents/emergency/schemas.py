@@ -1,0 +1,1 @@
+# Pydantic schemas for emergency (to be added later)

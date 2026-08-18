@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+venv/
+env/
+*.egg-info/
+
+# Database files (generated)
+*.db
+*.sqlite3
+
+# Logs
+*.log
+emergency_alerts.log
+
+# Model files (generated)
+backend/ml/hazard_model.pkl
+
+# Streamlit
+.streamlit/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/

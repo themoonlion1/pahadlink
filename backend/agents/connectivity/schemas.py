@@ -1,0 +1,1 @@
+# Pydantic schemas for connectivity agent (to be added later)
