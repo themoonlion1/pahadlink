@@ -94,6 +94,8 @@ def generate_segments(db):
                 end_lon=end_lon,
                 distance_km=round(segment_dist, 2),
                 terrain_type=terrain,
+                elevation_m=random.uniform(500, 3000) if terrain != "valley" else random.uniform(300, 800),
+                slope_degree=random.uniform(5, 30) if terrain in ["steep_mountain", "high_altitude"] else random.uniform(0, 10),
                 base_hazard_score=base_hazard,
                 current_risk_score=None,
                 risk_level=None,

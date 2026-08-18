@@ -1,7 +1,7 @@
-from sqlalchemy import Column,  Float, String, Boolean, Integer, DateTime, Text, ForeignKey
-from .database import Base
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
+from .database import Base
 
 class Route(Base):
     __tablename__ = "routes"
@@ -11,8 +11,28 @@ class Route(Base):
     destination = Column(String, index=True)
     distance_km = Column(Float)
     terrain_type = Column(String)
+    elevation_m = Column(Float, nullable=True)        # NEW: average elevation in meters
+    slope_degree = Column(Float, nullable=True)       # NEW: average slope in degrees
     base_hazard_score = Column(Integer)
 
+class RouteSegment(Base):
+    __tablename__ = "route_segments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("routes.id"))
+    segment_index = Column(Integer)
+    start_lat = Column(Float, nullable=True)
+    start_lon = Column(Float, nullable=True)
+    end_lat = Column(Float, nullable=True)
+    end_lon = Column(Float, nullable=True)
+    distance_km = Column(Float)
+    terrain_type = Column(String)
+    elevation_m = Column(Float, nullable=True)        # NEW
+    slope_degree = Column(Float, nullable=True)       # NEW
+    base_hazard_score = Column(Integer)
+    current_risk_score = Column(Integer, nullable=True)
+    risk_level = Column(String, nullable=True)
+    last_updated = Column(DateTime, default=datetime.utcnow)
 
 class WeatherObservation(Base):
     __tablename__ = "weather_observations"
@@ -21,12 +41,12 @@ class WeatherObservation(Base):
     route_id = Column(Integer, index=True)
     timestamp = Column(DateTime)
     rainfall_mm = Column(Float)
-    visibility_m = Column(Float)
+    visibility_km = Column(Float)                     # RENAMED from visibility_m; now explicitly km
     temperature_c = Column(Float)
     wind_speed_kmh = Column(Float)
     snow_flag = Column(Boolean, default=False)
-    confidence = Column(Float, nullable=True)   # 0.0 to 1.0
-    source = Column(String, nullable=True)      # e.g., "simulated", "user_report"
+    confidence = Column(Float, nullable=True)         # 0.0 to 1.0
+    source = Column(String, nullable=True)            # e.g., "simulated", "user_report", "sensor"
 
 class Incident(Base):
     __tablename__ = "incidents"
@@ -59,10 +79,10 @@ class EmergencyEvent(Base):
     user_id = Column(Integer, nullable=True)
     route_id = Column(Integer, nullable=True)
     timestamp = Column(DateTime, default=datetime.utcnow)
-    sensor_data = Column(String)  # JSON string containing sensor readings
+    sensor_data = Column(Text)                         # JSON string
     confidence_score = Column(Float)
-    status = Column(String)  # "detected", "confirmed", "canceled"
-    description = Column(String, nullable=True) 
+    status = Column(String)
+    description = Column(String, nullable=True)
 
 class OfflineMessage(Base):
     __tablename__ = "offline_messages"
@@ -73,37 +93,20 @@ class OfflineMessage(Base):
     content = Column(String)
     timestamp = Column(DateTime, default=datetime.utcnow)
     is_synced = Column(Boolean, default=False)
-    synced_at = Column(DateTime, nullable=True)     
-
-class RouteSegment(Base):
-    __tablename__ = "route_segments"
-
-    id = Column(Integer, primary_key=True, index=True)
-    route_id = Column(Integer, ForeignKey("routes.id"))
-    segment_index = Column(Integer)                # 0-based order
-    start_lat = Column(Float, nullable=True)
-    start_lon = Column(Float, nullable=True)
-    end_lat = Column(Float, nullable=True)
-    end_lon = Column(Float, nullable=True)
-    distance_km = Column(Float)
-    terrain_type = Column(String)                  # valley, mountain, steep_mountain, high_altitude
-    base_hazard_score = Column(Integer)            # 0-100
-    current_risk_score = Column(Integer, nullable=True)  # computed later
-    risk_level = Column(String, nullable=True)     # low, moderate, high
-    last_updated = Column(DateTime, default=datetime.utcnow)
+    synced_at = Column(DateTime, nullable=True)
 
 class ServiceProvider(Base):
     __tablename__ = "service_providers"
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String)
-    service_type = Column(String)                  # mechanic, fuel, puncture, medical, police, food, accommodation, towing, electric_charge, general
+    service_type = Column(String)
     latitude = Column(Float)
     longitude = Column(Float)
     phone = Column(String, nullable=True)
     is_verified = Column(Boolean, default=False)
-    trust_score = Column(Float, default=0.5)       # 0.0 to 1.0
-    availability = Column(String, nullable=True)   # "24x7", "daytime", etc.
+    trust_score = Column(Float, default=0.5)
+    availability = Column(String, nullable=True)
     response_radius_km = Column(Float, default=10.0)
     description = Column(Text, nullable=True)
 
@@ -114,14 +117,14 @@ class HelpRequest(Base):
     user_id = Column(Integer, nullable=True)
     location_lat = Column(Float, nullable=True)
     location_lon = Column(Float, nullable=True)
-    problem_type = Column(String)                  # breakdown, puncture, fuel, battery, medical, accident, blocked, lost, stranded, other
-    severity = Column(Integer)                     # 1 (assistance), 2 (urgent), 3 (emergency)
+    problem_type = Column(String)
+    severity = Column(Integer)
     description = Column(Text, nullable=True)
-    status = Column(String)                        # pending, matched, in_progress, resolved, canceled
+    status = Column(String)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     matched_provider_id = Column(Integer, ForeignKey("service_providers.id"), nullable=True)
-    connectivity_state = Column(String, nullable=True)  # online, limited, offline, relay
+    connectivity_state = Column(String, nullable=True)
     is_synced = Column(Boolean, default=True)
     synced_at = Column(DateTime, nullable=True)
 
@@ -130,7 +133,7 @@ class ConnectivityEvent(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=True)
-    state = Column(String)                         # online, limited, offline, relay_available, no_relay
+    state = Column(String)
     timestamp = Column(DateTime, default=datetime.utcnow)
     details = Column(Text, nullable=True)
 
@@ -141,11 +144,41 @@ class CommunityReport(Base):
     user_id = Column(Integer, nullable=True)
     route_id = Column(Integer, ForeignKey("routes.id"), nullable=True)
     segment_id = Column(Integer, ForeignKey("route_segments.id"), nullable=True)
-    report_type = Column(String)                   # hazard, weather, road_condition, incident, transportation
+    report_type = Column(String)
     description = Column(Text)
     severity = Column(Integer, nullable=True)
-    confidence = Column(Float, default=0.5)        # 0.0 to 1.0
-    source = Column(String, nullable=True)         # official, verified_user, user, sensor, unverified
+    confidence = Column(Float, default=0.5)
+    source = Column(String, nullable=True)
     verified_count = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)   
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class RiskAssessment(Base):
+    """
+    Stores the output of hazard evaluation for a route or segment.
+    Separates observed conditions from predicted probability and derived risk.
+    """
+    __tablename__ = "risk_assessments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("routes.id"), nullable=True)
+    segment_id = Column(Integer, ForeignKey("route_segments.id"), nullable=True)
+    timestamp = Column(DateTime, default=datetime.utcnow)
+
+    # Observed condition summary (JSON string with actual observed data)
+    observed_condition = Column(Text)
+
+    # Predicted probability from ML model (0.0 - 1.0)
+    predicted_probability = Column(Float)
+
+    # Derived risk score (0-100)
+    risk_score = Column(Integer)
+
+    # Confidence in the assessment (0.0 - 1.0)
+    confidence = Column(Float)
+
+    # Source of the data used (e.g., "simulated", "user_report", "ml_model")
+    source = Column(String)
+
+    # Optional explanation text
+    explanation = Column(Text, nullable=True)

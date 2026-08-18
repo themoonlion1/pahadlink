@@ -50,6 +50,8 @@ def generate_routes(db, num_routes=60):
             destination=destination,
             distance_km=round(distance, 2),
             terrain_type=terrain,
+            elevation_m=random.uniform(500, 3000) if terrain != "valley" else random.uniform(300, 800),
+            slope_degree=random.uniform(5, 30) if terrain in ["steep_mountain", "high_altitude"] else random.uniform(0, 10),
             base_hazard_score=base_hazard
         )
         db.add(route)
@@ -81,6 +83,8 @@ def ensure_story_routes(db):
                 destination=destination,
                 distance_km=distance,
                 terrain_type=terrain,
+                elevation_m=random.uniform(500, 3000) if terrain != "valley" else random.uniform(300, 800),
+                slope_degree=random.uniform(5, 30) if terrain in ["steep_mountain", "high_altitude"] else random.uniform(0, 10),
                 base_hazard_score=hazard,
             )
             db.add(route)
@@ -124,10 +128,12 @@ def generate_weather_for_route(db, route, days=14):
             route_id=route.id,
             timestamp=current,
             rainfall_mm=round(rainfall, 2),
-            visibility_m=round(visibility, 2),
+            visibility_km=round(visibility, 2),   # renamed
             temperature_c=round(temp, 2),
             wind_speed_kmh=round(wind, 2),
-            snow_flag=snow
+            snow_flag=snow,
+            confidence=round(random.uniform(0.6, 1.0), 2),
+            source="simulated"
         )
         db.add(weather)
         current += timedelta(hours=3)
@@ -147,7 +153,9 @@ def generate_incidents_for_route(db, route, days=14):
             timestamp=incident_time,
             incident_type=itype,
             severity=severity,
-            description="Auto-generated incident"
+            description="Auto-generated incident",
+            confidence=round(random.uniform(0.5, 1.0), 2),
+            source="simulated"
         )
         db.add(incident)
 
@@ -165,7 +173,9 @@ def generate_vehicle_availability_for_route(db, route, days=7):
                 day_of_week=(datetime.now() + timedelta(days=day)).weekday(),
                 hour=hour,
                 available_vehicles=available,
-                demand_level=demand
+                demand_level=demand,
+                confidence=round(random.uniform(0.7, 0.95), 2),
+                source="simulated"
             )
             db.add(va)
 

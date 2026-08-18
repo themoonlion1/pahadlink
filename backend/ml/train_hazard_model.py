@@ -20,7 +20,7 @@ def build_dataset():
 
         # Feature values (with safe defaults)
         rainfall = latest_weather.rainfall_mm if latest_weather else 0.0
-        visibility = latest_weather.visibility_m if latest_weather else 999.0
+        visibility = latest_weather.visibility_km if latest_weather else 999.0
         wind_speed = latest_weather.wind_speed_kmh if latest_weather else 0.0
         snow_flag = 1 if (latest_weather and latest_weather.snow_flag) else 0
         total_incident_severity = sum(inc.severity for inc in recent_incidents) if recent_incidents else 0
@@ -34,7 +34,7 @@ def build_dataset():
         rows.append({
             "base_hazard": base_hazard,
             "rainfall_mm": rainfall,
-            "visibility_m": visibility,
+            "visibility_km": visibility,   # changed
             "wind_speed_kmh": wind_speed,
             "snow_flag": snow_flag,
             "total_incident_severity": total_incident_severity,
