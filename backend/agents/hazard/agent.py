@@ -5,7 +5,19 @@ from backend import models
 from backend.agents.hazard.predictor import HazardPredictor
 from backend.agents.hazard.risk_engine import calculate_weighted_risk
 
+
 class HazardAgent:
+    # Terrain adds a fixed number of risk points; steeper/higher terrain is more
+    # exposed to landslides, ice and rockfall. Slope contributes proportionally.
+    TERRAIN_RISK_MODIFIER = {
+        "valley": 0,
+        "plain": 0,
+        "mountain": 3,
+        "hill": 3,
+        "steep_mountain": 8,
+        "high_altitude": 12,
+    }
+
     def __init__(self, db: Session):
         self.db = db
         self.predictor = HazardPredictor()
@@ -68,7 +80,20 @@ class HazardAgent:
         total = sum(incident.severity for incident in incidents) * 10
         return min(total, 100.0)
 
-    def compute_risk_score(self, route: models.Route) -> dict:
+    def compute_risk_score(self, route: models.Route, persist: bool = False,
+                           include_segments: bool = True) -> dict:
+        """
+        Compute a route's hazard assessment.
+
+        This is a *pure read* by default: it performs no database writes, so it is
+        safe to call repeatedly (e.g. once per route on a map refresh, or per candidate
+        when searching for a safer alternative).
+
+        Set ``persist=True`` to also store a ``RiskAssessment`` audit row (and, when
+        ``include_segments`` is on, to write back each segment's current risk). Callers
+        that want a stored record should ask for it explicitly rather than every read
+        silently writing to the database.
+        """
         base = route.base_hazard_score
         latest_weather = self.get_latest_weather(route.id)
         weather_risk = self.calculate_weather_risk(latest_weather)
@@ -130,19 +155,27 @@ class HazardAgent:
         if recent_incidents:
             reasons.append(f"{len(recent_incidents)} recent incident(s)")
 
-        # Store a RiskAssessment record (separates observed vs predicted vs derived)
-        risk_assessment = models.RiskAssessment(
-            route_id=route.id,
-            timestamp=datetime.utcnow(),
-            observed_condition=json.dumps(observed_condition),
-            predicted_probability=predicted_probability,
-            risk_score=int(round(final_score)),
-            confidence=round(confidence, 2),
-            source=source,
-            explanation="; ".join(reasons) if reasons else "No significant hazards",
-        )
-        self.db.add(risk_assessment)
-        self.db.commit()
+        # Per-segment breakdown ("where on the route is the danger").
+        segments = []
+        if include_segments:
+            segments = self.compute_segment_risks(
+                route, weather_risk, incident_risk, persist=persist
+            )
+
+        # Optionally store an audit record (separates observed vs predicted vs derived).
+        if persist:
+            risk_assessment = models.RiskAssessment(
+                route_id=route.id,
+                timestamp=datetime.utcnow(),
+                observed_condition=json.dumps(observed_condition),
+                predicted_probability=predicted_probability,
+                risk_score=int(round(final_score)),
+                confidence=round(confidence, 2),
+                source=source,
+                explanation="; ".join(reasons) if reasons else "No significant hazards",
+            )
+            self.db.add(risk_assessment)
+            self.db.commit()
 
         return {
             "route": f"{route.origin} → {route.destination}",
@@ -157,4 +190,80 @@ class HazardAgent:
             "confidence": round(confidence, 2),
             "source": source,
             "predicted_probability": predicted_probability,
+            "segments": segments,
         }
+
+    def compute_segment_risks(self, route: models.Route, weather_risk: float,
+                              incident_risk: float, persist: bool = False) -> list:
+        """
+        Break a route down into its segments and score each one, so the user can see
+        *where* on the corridor the danger is (a landslide-prone descent, an exposed
+        high-altitude stretch) rather than a single number for the whole route.
+
+        Weather and incidents are route-level here, but each segment carries its own
+        base hazard, terrain and slope — which is what makes segments differ. Scores
+        are bounded to 0–100.
+        """
+        segments = self.db.query(models.RouteSegment).filter_by(
+            route_id=route.id
+        ).order_by(models.RouteSegment.segment_index).all()
+
+        results = []
+        for seg in segments:
+            seg_base = seg.base_hazard_score if seg.base_hazard_score is not None else 0
+            terrain_mod = self.TERRAIN_RISK_MODIFIER.get(seg.terrain_type, 0)
+            slope = seg.slope_degree if seg.slope_degree is not None else 0.0
+            slope_mod = slope * 0.3  # ~9 points at a steep 30°
+
+            # Contributions (kept explicit so the score stays explainable).
+            base_contrib = 0.4 * seg_base
+            weather_contrib = 0.4 * weather_risk
+            incident_contrib = 0.2 * incident_risk
+            terrain_contrib = terrain_mod + slope_mod
+
+            raw = base_contrib + weather_contrib + incident_contrib + terrain_contrib
+            score = int(round(max(0.0, min(100.0, raw))))
+
+            if score >= 70:
+                level = "High"
+            elif score >= 40:
+                level = "Moderate"
+            else:
+                level = "Low"
+
+            # Dominant reason, so the UI can label the worst segment honestly.
+            contributions = {
+                "terrain/slope": terrain_contrib,
+                "weather": weather_contrib,
+                "recent incidents": incident_contrib,
+                "baseline terrain hazard": base_contrib,
+            }
+            top_reason = max(contributions, key=contributions.get)
+
+            if persist:
+                seg.current_risk_score = score
+                seg.risk_level = level
+                seg.last_updated = datetime.utcnow()
+
+            results.append({
+                "segment_index": seg.segment_index,
+                "terrain_type": seg.terrain_type,
+                "distance_km": seg.distance_km,
+                "elevation_m": seg.elevation_m,
+                "slope_degree": seg.slope_degree,
+                "risk_score": score,
+                "risk_level": level,
+                "top_reason": top_reason,
+            })
+
+        if persist and results:
+            self.db.commit()
+
+        return results
+
+    def persist_risk_assessment(self, route: models.Route) -> dict:
+        """
+        Convenience wrapper: compute a route's risk *and* store the audit record
+        (plus segment write-backs). Equivalent to ``compute_risk_score(route, persist=True)``.
+        """
+        return self.compute_risk_score(route, persist=True)

@@ -57,7 +57,9 @@ def get_route_risk_data(db: Session):
     data = []
     for route in routes:
         try:
-            risk = hazard_agent.compute_risk_score(route)
+            # Pure read: the map renders many routes on every refresh, so we must not
+            # write a RiskAssessment row per route per load. Segments aren't needed here.
+            risk = hazard_agent.compute_risk_score(route, persist=False, include_segments=False)
         except Exception as e:
             print(f"Error computing risk for {route.origin}->{route.destination}: {e}")
             continue

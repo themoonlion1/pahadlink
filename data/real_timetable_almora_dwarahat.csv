@@ -1,0 +1,123 @@
+# PahadLink pilot corridor timetable  —  Almora -> Dwarahat (outbound)
+# ------------------------------------------------------------------
+# Operators (match backend/seed_transit_data.py):
+#   Uttarakhand State Transport  = scheduled government bus (UTC)
+#   Almora Shared Taxi Union     = KMOU-style shared jeep/taxi (semi-scheduled)
+#   Local Taxi Operators         = on-demand local taxi (representative departures)
+#
+# PROVENANCE / HONESTY: these departure TIMES are digitised from the typical
+# published operating pattern for this corridor (first service ~06:00, last
+# ~17:30, reduced on Sunday). They are a best-effort baseline and MUST be
+# field-verified at the Almora and Dwarahat stands before the pilot relies on
+# them. Loaded with source='real_schedule' to distinguish from the random
+# generator — NOT to assert minute-accurate real-time truth.
+#
+# day_of_week: 0=Mon .. 6=Sun   hour: 0..23   scheduled: HH:MM local (IST)
+# One row = one scheduled departure. The importer aggregates rows per
+# (day_of_week, hour) into VehicleAvailability.available_vehicles.
+route,day_of_week,hour,scheduled,operator,note
+Almora-Dwarahat,0,6,06:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,9,09:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,13,13:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,17,17:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,6,06:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,6,06:45,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,7,07:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,8,08:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,10,10:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,11,11:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,13,13:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,14,14:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,16,16:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,17,17:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,12,12:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,0,15,15:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,6,06:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,9,09:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,13,13:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,17,17:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,6,06:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,6,06:45,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,7,07:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,8,08:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,10,10:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,11,11:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,13,13:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,14,14:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,16,16:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,17,17:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,12,12:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,1,15,15:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,6,06:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,9,09:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,13,13:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,17,17:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,6,06:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,6,06:45,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,7,07:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,8,08:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,10,10:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,11,11:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,13,13:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,14,14:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,16,16:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,17,17:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,12,12:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,2,15,15:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,6,06:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,9,09:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,13,13:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,17,17:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,6,06:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,6,06:45,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,7,07:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,8,08:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,10,10:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,11,11:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,13,13:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,14,14:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,16,16:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,17,17:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,12,12:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,3,15,15:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,6,06:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,9,09:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,13,13:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,17,17:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,6,06:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,6,06:45,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,7,07:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,8,08:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,10,10:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,11,11:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,13,13:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,14,14:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,16,16:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,17,17:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,12,12:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,4,15,15:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,6,06:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,9,09:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,13,13:30,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,17,17:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,6,06:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,6,06:45,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,7,07:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,8,08:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,10,10:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,11,11:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,13,13:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,14,14:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,16,16:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,17,17:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,12,12:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,5,15,15:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,7,07:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,14,14:00,Uttarakhand State Transport,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,6,06:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,8,08:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,10,10:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,12,12:30,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,15,15:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,17,17:00,Almora Shared Taxi Union,digitised from typical KMOU/UTC operating pattern; field-verify at stand
+Almora-Dwarahat,6,13,13:00,Local Taxi Operators,digitised from typical KMOU/UTC operating pattern; field-verify at stand

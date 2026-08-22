@@ -2,6 +2,7 @@ import random
 import math
 from backend.database import SessionLocal
 from backend import models
+from backend import pilot_corridor as pilot
 
 # Approximate coordinates for some towns (same as map_service)
 TOWN_COORDS = {
@@ -54,8 +55,21 @@ SERVICE_TYPES = [
 
 def generate_segments(db):
     routes = db.query(models.Route).all()
-    print(f"Adding segments for {len(routes)} routes...")
+    # PILOT corridor segments are REAL (see backend/define_real_segments.py);
+    # never let the random generator touch them.
+    pilot_ids = {
+        r.id for r in db.query(models.Route).filter(
+            ((models.Route.origin == pilot.PILOT_ORIGIN) &
+             (models.Route.destination == pilot.PILOT_DESTINATION)) |
+            ((models.Route.origin == pilot.PILOT_DESTINATION) &
+             (models.Route.destination == pilot.PILOT_ORIGIN))
+        ).all()
+    }
+    print(f"Adding synthetic segments for non-pilot routes "
+          f"(pilot ids {sorted(pilot_ids)} skipped)...")
     for route in routes:
+        if route.id in pilot_ids:
+            continue
         # Skip if already has segments
         existing = db.query(models.RouteSegment).filter_by(route_id=route.id).first()
         if existing:
@@ -99,6 +113,7 @@ def generate_segments(db):
                 base_hazard_score=base_hazard,
                 current_risk_score=None,
                 risk_level=None,
+                source=pilot.SOURCE_SYNTHETIC,
             )
             db.add(segment)
             segments.append(segment)

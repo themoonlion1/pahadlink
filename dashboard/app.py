@@ -151,6 +151,62 @@ with tab_go:
                     for reason in hazard["reasons"]:
                         st.markdown(f"- {reason}")
 
+                # -------- Transit Board (train/flight-style) --------
+                transit = data.get("transit")
+                if transit and transit.get("services"):
+                    st.markdown("### 🚌 Transit Board")
+                    best = transit.get("best_option")
+                    if best and best.get("summary"):
+                        st.success(best["summary"])
+                    for svc in transit["services"]:
+                        rel = svc.get("reliability", {}) or {}
+                        if svc.get("route_type") == "scheduled":
+                            label = svc.get("window_label") or "—"
+                            conf = int(round(svc.get("confidence", 0) * 100))
+                            header = (
+                                f"**{svc['service_name']}** ({svc['operator']}) — "
+                                f"expected **{label}**, confidence {conf}%"
+                            )
+                            st.markdown(header)
+                            detail = []
+                            if svc.get("delay_minutes") is not None:
+                                d = svc["delay_minutes"]
+                                sd = svc.get("delay_std_minutes")
+                                detail.append(
+                                    f"typical delay +{d:.0f} min"
+                                    + (f" (±{sd:.0f})" if sd is not None else "")
+                                )
+                            if rel.get("sample_count") is not None:
+                                detail.append(f"based on {rel['sample_count']} past trips")
+                            if rel.get("data_freshness_hours") is not None:
+                                detail.append(f"latest data {rel['data_freshness_hours']}h ago")
+                            detail.append("✔ verified operator" if rel.get("operator_verified") else "unverified operator")
+                            st.caption(" · ".join(detail))
+                        else:
+                            prob = int(round((svc.get("availability_probability") or 0) * 100))
+                            st.markdown(
+                                f"**{svc['service_name']}** ({svc['operator']}) — "
+                                f"~**{prob}%** chance available within 20 min"
+                            )
+                            note = rel.get("note")
+                            st.caption(note if note else "Estimate, not live tracking.")
+
+                # -------- Segment-level risk ("where is the danger") --------
+                segments = hazard.get("segments") or []
+                if segments:
+                    st.markdown("### 🧭 Where is the risk? (by segment)")
+                    level_icon = {"High": "🔴", "Moderate": "🟠", "Low": "🟢"}
+                    for seg in segments:
+                        icon = level_icon.get(seg.get("risk_level"), "⚪")
+                        dist = seg.get("distance_km")
+                        dist_str = f"{dist:.1f} km" if isinstance(dist, (int, float)) else "—"
+                        st.markdown(
+                            f"{icon} **Segment {seg.get('segment_index')}** "
+                            f"({seg.get('terrain_type', 'unknown')}, {dist_str}) — "
+                            f"risk **{seg.get('risk_score')}** ({seg.get('risk_level')}), "
+                            f"mainly {seg.get('top_reason')}"
+                        )
+
                 st.markdown("### 🧠 Final Recommendation")
                 st.info(data["final_recommendation"])
 

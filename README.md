@@ -110,31 +110,69 @@ PL-V1/
 │   ├── ml/
 │   ├── services/
 │   ├── communication/
+│   ├── pilot_corridor.py          # single source of truth for the real pilot corridor
+│   ├── apply_phase1.py            # orchestrates the Phase 1 real-data build
+│   ├── migrate_add_segment_source.py
+│   ├── define_real_segments.py    # real Almora→Dwarahat segments
+│   ├── import_real_timetable.py   # real timetable → VehicleAvailability
 │   ├── database.py
 │   ├── models.py
 │   └── main.py
+├── data/
+│   ├── real_timetable_almora_dwarahat.csv       # digitised operator timetable
+│   ├── community_reports_almora_dwarahat.csv    # sample community sightings export
+│   └── README_real_data.md                      # provenance + honesty notes
 ├── tests/
 ├── dashboard/
 │   └── app.py
 ├── scripts/
-│   └── demo.py
+│   ├── demo.py
+│   ├── poll_open_meteo.py         # real weather feed (free, no key)
+│   ├── import_community_reports.py
+│   ├── verify_phase1.py           # Phase 1 done-criteria check
+│   └── apply_phase1_sqlite.py     # stdlib-only mirror (no SQLAlchemy needed)
 ├── requirements.txt
 └── README.md
 ```
 
 ## Data Disclaimer
 
-- All route, weather, incident, and service-provider data is **synthetic**, generated for demonstration purposes.
-- Crash detection is **experimental** and uses threshold-based heuristics on simulated sensor data — it is not production-grade.
-- Offline relay is **simulated** (a local queue + fake nearby-device list); no real Bluetooth mesh or BLE/Wi-Fi Direct relay is implemented.
-- No predictions in this prototype are validated against real-world data.
+- The **pilot corridor Almora → Dwarahat** now runs on **real-sourced** data:
+  a digitised operator timetable (`real_schedule`), hand-mapped route segments
+  (`real`), live Open-Meteo weather (`open_meteo`), and community sightings
+  (`community_report`). Every row carries an honest `source` tag; some fields
+  (passenger `demand_level`, segment slope/elevation) are **clearly-flagged
+  estimates**, not measurements. See [`data/README_real_data.md`](data/README_real_data.md).
+- **All other routes** still use **synthetic** data (tagged `source='synthetic'`/
+  `simulated`), generated for demonstration. The random generators deliberately
+  skip the pilot corridor so they can never re-pollute it.
+- Crash detection is **experimental** and uses threshold-based heuristics on
+  simulated sensor data — it is not production-grade.
+- Offline relay is **simulated** (a local queue + fake nearby-device list); no
+  real Bluetooth mesh or BLE/Wi-Fi Direct relay is implemented.
+- No predictions in this prototype are validated against real-world outcomes.
+
+## Real-data layer (Phase 1)
+
+To build/verify the real corridor data (idempotent):
+
+```bash
+python -m backend.apply_phase1        # real segments + timetable, purge synthetic on corridor
+python -m scripts.verify_phase1       # exit 0 = PASS (no NULL / no synthetic on corridor)
+python scripts/poll_open_meteo.py --backfill 14   # real weather (free, no API key)
+python scripts/import_community_reports.py         # load community sightings CSV
+```
+
+No SQLAlchemy installed? Use the stdlib mirror: `python scripts/apply_phase1_sqlite.py`.
+Full provenance and honesty notes: [`data/README_real_data.md`](data/README_real_data.md).
 
 ## Future Work
 
-- Real route/weather data integration
+- Real route/weather data integration — **started**: live on the Almora → Dwarahat
+  pilot corridor (Phase 1). Next: extend to more corridors.
+- Wire real segment risk into the Hazard Agent (schema + real segments exist; scoring is Phase 2).
 - Mobile app with actual sensors
-- Trust/verification system for community reports
-- Route-segment-level hazard scoring (schema exists; not yet wired into the Hazard Agent)
+- Trust/verification system for community reports (Phase 5)
 - Real offline relay using BLE/Wi-Fi Direct
 
 *Project maintained for educational and research purposes.*

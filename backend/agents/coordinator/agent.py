@@ -5,10 +5,12 @@ from backend.agents.mobility import MobilityAgent
 from backend.agents.hazard import HazardAgent
 from backend.agents.assistance import AssistanceAgent
 from backend.agents.connectivity import ConnectivityAgent
+from backend.agents.transit import TransitAgent
+
 
 class CoordinatorAgent:
     """
-    Central agent that orchestrates the Mobility, Hazard, Assistance,
+    Central agent that orchestrates the Mobility, Hazard, Transit, Assistance,
     and Connectivity agents and produces combined recommendations.
     """
 
@@ -16,6 +18,7 @@ class CoordinatorAgent:
         self.db = db
         self.mobility_agent = MobilityAgent(db)
         self.hazard_agent = HazardAgent(db)
+        self.transit_agent = TransitAgent(db)
         self.assistance_agent = AssistanceAgent(db)
         self.connectivity_agent = ConnectivityAgent(db)
 
@@ -26,7 +29,10 @@ class CoordinatorAgent:
         best_alt = None
         best_score = current_risk_score
         for alt_route in alternatives:
-            alt_risk = self.hazard_agent.compute_risk_score(alt_route)["risk_score"]
+            # Pure read: no DB writes, no segment work — we only need the number here.
+            alt_risk = self.hazard_agent.compute_risk_score(
+                alt_route, persist=False, include_segments=False
+            )["risk_score"]
             if alt_risk < best_score:
                 best_alt = alt_route
                 best_score = alt_risk
@@ -57,13 +63,17 @@ class CoordinatorAgent:
             }
 
         route = self.hazard_agent.get_route(origin, destination)
-        hazard_result = self.hazard_agent.compute_risk_score(route)
+        # Persist the primary assessment once (audit trail + segment write-back).
+        hazard_result = self.hazard_agent.compute_risk_score(route, persist=True)
+
+        # Transit intelligence: the train/flight-style board for this corridor.
+        transit_board = self.transit_agent.get_transit_board(origin, destination, target_time)
 
         alternative = None
         if hazard_result["risk_score"] >= 70:
             alternative = self._find_alternative_route(origin, destination, hazard_result["risk_score"])
 
-        final_advice = self._combine(mobility_result, hazard_result, alternative)
+        final_advice = self._combine(mobility_result, hazard_result, alternative, transit_board)
 
         response = {
             "success": True,
@@ -71,15 +81,16 @@ class CoordinatorAgent:
             "target_time": target_time.isoformat(),
             "mobility": mobility_result,
             "hazard": hazard_result,
+            "transit": transit_board,
             "final_recommendation": final_advice,
         }
         if alternative:
             response["alternative_route"] = alternative
         return response
 
-    def _combine(self, mobility: dict, hazard: dict, alternative: dict = None) -> str:
+    def _combine(self, mobility: dict, hazard: dict, alternative: dict = None,
+                 transit: dict = None) -> str:
         mobility_level = mobility.get("availability_level", "Unknown")
-        hazard_status = hazard.get("status", "Unknown")
         hazard_score = hazard.get("risk_score", 0)
         recommended_window = mobility.get("recommended_window_tomorrow")
 
@@ -98,11 +109,22 @@ class CoordinatorAgent:
             mobility_advice = "Vehicle availability is low; plan ahead or arrange a lift."
 
         advice = f"{mobility_advice} {risk_advice}"
-        if recommended_window:
+
+        # Prefer the concrete transit board headline when we have one — it is the most
+        # actionable, honestly-hedged piece of information ("bus expected 08:15–08:24").
+        transit_summary = None
+        if transit and transit.get("best_option"):
+            transit_summary = transit["best_option"].get("summary")
+        if transit_summary:
+            advice += f" {transit_summary}"
+        elif recommended_window:
             advice += f" Best departure window tomorrow: {recommended_window}."
 
         if alternative:
-            advice += f" Consider alternative: {alternative['origin']} → {alternative['destination']} via {alternative['terrain_type']} (risk {alternative['risk_score']})."
+            advice += (
+                f" Consider alternative: {alternative['origin']} → {alternative['destination']} "
+                f"via {alternative['terrain_type']} (risk {alternative['risk_score']})."
+            )
 
         return advice
 
@@ -120,6 +142,12 @@ class CoordinatorAgent:
             description=description,
             user_id=user_id,
         )
+
+    def get_transit_board(self, origin: str, destination: str, target_time: datetime = None):
+        """
+        Return the transit board for a corridor (exposed directly for the transit endpoint).
+        """
+        return self.transit_agent.get_transit_board(origin, destination, target_time)
 
     def get_connectivity_status(self):
         """

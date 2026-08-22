@@ -32,6 +32,7 @@ class RouteSegment(Base):
     base_hazard_score = Column(Integer)
     current_risk_score = Column(Integer, nullable=True)
     risk_level = Column(String, nullable=True)
+    source = Column(String, nullable=True)   # "real" (hand-mapped) | "synthetic" (random generator) | None
     last_updated = Column(DateTime, default=datetime.utcnow)
 
 class WeatherObservation(Base):
@@ -182,3 +183,103 @@ class RiskAssessment(Base):
 
     # Optional explanation text
     explanation = Column(Text, nullable=True)
+
+class TransitOperator(Base):
+    __tablename__ = "transit_operators"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String)
+    operator_type = Column(String)  # government_bus, private_bus, shared_taxi, local_taxi, community_transport
+    contact_info = Column(String, nullable=True)
+    reliability_score = Column(Float, default=0.7)  # 0.0 to 1.0
+    is_verified = Column(Boolean, default=False)
+
+class TransitRoute(Base):
+    __tablename__ = "transit_routes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    operator_id = Column(Integer, ForeignKey("transit_operators.id"))
+    name = Column(String)               # e.g., "Almora-Dwarahat Bus 402"
+    origin = Column(String)
+    destination = Column(String)
+    route_type = Column(String)         # scheduled, semi_scheduled, on_demand
+    distance_km = Column(Float)
+    terrain_type = Column(String, nullable=True)
+    base_hazard_score = Column(Integer, nullable=True)
+
+class TransitStop(Base):
+    __tablename__ = "transit_stops"
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("transit_routes.id"))
+    stop_name = Column(String)
+    latitude = Column(Float)
+    longitude = Column(Float)
+    sequence = Column(Integer)           # 0-based order
+    is_major = Column(Boolean, default=False)
+
+class TransitVehicle(Base):
+    __tablename__ = "transit_vehicles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    operator_id = Column(Integer, ForeignKey("transit_operators.id"))
+    vehicle_number = Column(String)
+    vehicle_type = Column(String)        # bus, shared_taxi, local_taxi, van
+    capacity = Column(Integer, nullable=True)
+    gps_enabled = Column(Boolean, default=False)
+    last_location_lat = Column(Float, nullable=True)
+    last_location_lon = Column(Float, nullable=True)
+    last_updated = Column(DateTime, nullable=True)
+
+class TransitSchedule(Base):
+    __tablename__ = "transit_schedules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("transit_routes.id"))
+    vehicle_id = Column(Integer, ForeignKey("transit_vehicles.id"), nullable=True)
+    day_of_week = Column(Integer)        # 0=Monday, 6=Sunday
+    scheduled_departure_time = Column(DateTime)  # base time for that day (or a generic time)
+    frequency_minutes = Column(Integer, nullable=True)  # for semi-scheduled services
+    status = Column(String, default="active")  # active, inactive, cancelled
+
+class TransitTrip(Base):
+    __tablename__ = "transit_trips"
+
+    id = Column(Integer, primary_key=True, index=True)
+    schedule_id = Column(Integer, ForeignKey("transit_schedules.id"))
+    vehicle_id = Column(Integer, ForeignKey("transit_vehicles.id"), nullable=True)
+    scheduled_departure_datetime = Column(DateTime)
+    actual_departure_datetime = Column(DateTime, nullable=True)
+    scheduled_arrival_datetime = Column(DateTime, nullable=True)
+    actual_arrival_datetime = Column(DateTime, nullable=True)
+    status = Column(String)              # scheduled, in_progress, completed, canceled
+    current_location_lat = Column(Float, nullable=True)
+    current_location_lon = Column(Float, nullable=True)
+
+class TransitObservation(Base):
+    __tablename__ = "transit_observations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    trip_id = Column(Integer, ForeignKey("transit_trips.id"), nullable=True)
+    route_id = Column(Integer, ForeignKey("transit_routes.id"), nullable=True)
+    stop_id = Column(Integer, ForeignKey("transit_stops.id"), nullable=True)
+    observed_time = Column(DateTime)
+    source = Column(String)              # user, sensor, driver, community
+    observation_type = Column(String)    # arrival, departure, passing, delay_report
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+    note = Column(Text, nullable=True)
+    confidence = Column(Float, default=0.8)
+
+class TransitPrediction(Base):
+    __tablename__ = "transit_predictions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("transit_routes.id"))
+    stop_id = Column(Integer, ForeignKey("transit_stops.id"), nullable=True)
+    prediction_type = Column(String)     # eta, availability, delay
+    predicted_value = Column(Float)      # minutes or probability
+    confidence = Column(Float)
+    source = Column(String)              # statistical_model, ml_model, user_report
+    timestamp = Column(DateTime, default=datetime.utcnow)
+    valid_until = Column(DateTime, nullable=True)    

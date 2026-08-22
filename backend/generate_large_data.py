@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 import random
 from backend.database import SessionLocal
 from backend import models
+from backend import pilot_corridor as pilot
 
 TOWNS = [
     "Almora", "Dwarahat", "Ranikhet", "Nainital", "Haldwani",
@@ -32,6 +33,10 @@ def generate_routes(db, num_routes=60):
                 continue
             pair = (origin, destination)
             if pair in existing or (destination, origin) in existing:
+                continue
+            # Never let the random generator (re)create the PILOT corridor pair;
+            # Almora<->Dwarahat is owned by real data (Phase 1).
+            if {origin, destination} == {pilot.PILOT_ORIGIN, pilot.PILOT_DESTINATION}:
                 continue
             existing.add(pair)
             break
@@ -181,11 +186,32 @@ def generate_vehicle_availability_for_route(db, route, days=7):
 
 def main():
     db = SessionLocal()
-    print("Deleting old data...")
-    db.query(models.VehicleAvailability).delete()
-    db.query(models.Incident).delete()
-    db.query(models.WeatherObservation).delete()
-    db.query(models.Route).delete()
+
+    # --- PILOT-CORRIDOR PROTECTION (Phase 1) -------------------------------
+    # Almora<->Dwarahat is owned by REAL data. Never delete it or regenerate
+    # synthetic rows on top of it. We keep its Route rows (so the ids that the
+    # real segments/timetable reference stay valid) plus all real child rows,
+    # and we skip it during generation below.
+    pilot_routes = db.query(models.Route).filter(
+        ((models.Route.origin == pilot.PILOT_ORIGIN) &
+         (models.Route.destination == pilot.PILOT_DESTINATION)) |
+        ((models.Route.origin == pilot.PILOT_DESTINATION) &
+         (models.Route.destination == pilot.PILOT_ORIGIN))
+    ).all()
+    pilot_ids = [r.id for r in pilot_routes]
+    pilot_id_set = set(pilot_ids)
+    print(f"Protecting pilot corridor route ids from regeneration: {pilot_ids}")
+
+    print("Deleting old synthetic data (pilot corridor is preserved)...")
+    for model in (models.VehicleAvailability, models.Incident, models.WeatherObservation):
+        q = db.query(model)
+        if pilot_ids:
+            q = q.filter(~model.route_id.in_(pilot_ids))
+        q.delete(synchronize_session=False)
+    rq = db.query(models.Route)
+    if pilot_ids:
+        rq = rq.filter(~models.Route.id.in_(pilot_ids))
+    rq.delete(synchronize_session=False)
     db.commit()
 
     print("Generating routes...")
@@ -198,8 +224,11 @@ def main():
         if r.id not in existing_ids:
             routes.append(r)
 
-    print("Generating weather, incidents, and vehicle availability...")
+    print("Generating weather, incidents, and vehicle availability (pilot corridor skipped)...")
     for idx, route in enumerate(routes):
+        if route.id in pilot_id_set:
+            print(f"  Skipping pilot route id {route.id} ({route.origin}->{route.destination}); real data owns it.")
+            continue
         generate_weather_for_route(db, route, days=14)
         generate_incidents_for_route(db, route, days=14)
         generate_vehicle_availability_for_route(db, route, days=7)

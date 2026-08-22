@@ -8,9 +8,9 @@ from backend import models
 from backend.agents.coordinator import CoordinatorAgent
 from backend.agents.emergency import EmergencyAgent
 
-from backend.communication.offline_manager import OfflineManager
-from backend.communication.sync import SyncManager
-from backend.communication.bluetooth_mock import BluetoothMock
+# Note: offline/relay logic lives in ConnectivityAgent (see the /api/offline/* and
+# /api/connectivity/* endpoints), so OfflineManager / SyncManager / BluetoothMock are
+# intentionally not imported here — there is a single source of truth for that state.
 app = FastAPI(
     title="PahadLink API",
     version="0.1.0",
@@ -99,6 +99,26 @@ def query(request: QueryRequest, db=Depends(get_db)):
 
     except HTTPException:
         raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ========== Transit Board ==========
+@app.get("/api/transit/board")
+def transit_board(origin: str, destination: str, target_time: Optional[str] = None,
+                  db=Depends(get_db)):
+    """
+    Train/flight-style transit board for a corridor: scheduled services with an honest
+    arrival *window* + confidence, and shared-taxi availability probabilities. Each
+    number carries the evidence behind it (sample_count, data_freshness_hours).
+    """
+    try:
+        parsed_time = datetime.fromisoformat(target_time) if target_time else None
+        coordinator = CoordinatorAgent(db)
+        return coordinator.get_transit_board(
+            origin=origin, destination=destination, target_time=parsed_time
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="target_time must be ISO format, e.g. 2026-08-23T08:00:00")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
