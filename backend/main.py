@@ -1,3 +1,4 @@
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
@@ -16,7 +17,13 @@ app = FastAPI(
     version="0.1.0",
     description="Multi-agent AI platform for mountain mobility and safety",
 )
-
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 # ========== Pydantic Models ==========
 class QueryRequest(BaseModel):
     origin: str
