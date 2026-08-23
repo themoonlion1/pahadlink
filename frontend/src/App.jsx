@@ -5,21 +5,143 @@ import {
   CarFront, HeartPulse, Construction, MessageCircle, ShieldAlert, TrendingUp,
   Radio, Plus, SlidersHorizontal, RefreshCw, ChevronRight, Locate, Mountain,
   Bus, Home as HomeIcon, Map as MapIcon, Calendar, CircleUserRound,
-  ArrowLeftRight, Circle, CheckCircle2, Info, X
+  ArrowLeftRight, Circle, CheckCircle2, Info, Loader2
 } from "lucide-react";
+
+// ---------------------------------------------------------------------------
+// API layer — every call here hits your real FastAPI backend. Nothing in this
+// file is hardcoded demo data; if the backend has no data for something, the
+// UI says so instead of making it up.
+// ---------------------------------------------------------------------------
+
+// Empty by default, so requests go to this app's own origin ("/api/...") and Vite's
+// dev proxy forwards them to FastAPI — see vite.config.js. That keeps the browser
+// same-origin and takes CORS out of the picture entirely. Set VITE_API_BASE only when
+// pointing at a backend somewhere else (see .env.example).
+const API_BASE = import.meta.env.VITE_API_BASE ?? "";
+
+// fetch() rejects with a bare "Failed to fetch" when it cannot reach the server at all,
+// which is indistinguishable from a hundred other problems. Name the likely cause.
+const UNREACHABLE =
+  "the backend isn't reachable. Start it with: uvicorn backend.main:app --reload";
+
+async function request(path, init) {
+  let resp;
+  try {
+    resp = await fetch(`${API_BASE}${path}`, init);
+  } catch {
+    throw new Error(UNREACHABLE);
+  }
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({}));
+    throw new Error(body.detail || `request failed (${resp.status})`);
+  }
+  return resp.json();
+}
+
+async function apiGet(path) {
+  return request(path);
+}
+
+async function apiPost(path, body) {
+  return request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// Falls back to the pilot corridor's midpoint (Someshwar) if the browser
+// denies/lacks geolocation, and flags the result as approximate when it does.
+function getLocation() {
+  const fallback = { lat: 29.5935, lon: 79.6593, approximate: true };
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(fallback);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude, approximate: false }),
+      () => resolve(fallback),
+      { timeout: 4000 }
+    );
+  });
+}
+
+function timeAgo(iso) {
+  if (!iso) return "";
+  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} hr ago`;
+  const days = Math.round(hrs / 24);
+  return `${days} day${days > 1 ? "s" : ""} ago`;
+}
+
+function riskLevelFromStatus(status) {
+  if (!status) return null;
+  return status.replace(" Risk", "");
+}
+
+// A corridor can have more than one road (the pilot corridor has a 32 km mountain route
+// and a 36.8 km valley route under the same origin/destination). Picking whichever the
+// backend happened to return first is arbitrary, and on a safety screen arbitrary is the
+// wrong default — so surface the worst of them and say how many there were.
+// A timetable departure is still real information when there's no delay history to
+// build a window from. Showing it beats showing a dash.
+function clockLabel(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function pickCorridorRisk(rows, from, to) {
+  const matches = (rows || []).filter((r) => r.origin === from && r.destination === to);
+  if (matches.length === 0) return null;
+  const worst = matches.reduce((a, b) => ((b.risk_score ?? 0) > (a.risk_score ?? 0) ? b : a));
+  return { ...worst, variant_count: matches.length };
+}
+
+// Where a number came from, in the user's words. Real measurements, community sightings
+// and simulated demo values must never look alike.
+const SOURCE_LABELS = {
+  open_meteo: { text: "measured", tone: "bg-emerald-50 text-emerald-700" },
+  real: { text: "measured", tone: "bg-emerald-50 text-emerald-700" },
+  real_schedule: { text: "timetable", tone: "bg-emerald-50 text-emerald-700" },
+  community_report: { text: "community", tone: "bg-sky-50 text-sky-700" },
+  app_user: { text: "community", tone: "bg-sky-50 text-sky-700" },
+  simulated: { text: "simulated", tone: "bg-amber-50 text-amber-700" },
+  synthetic: { text: "simulated", tone: "bg-amber-50 text-amber-700" },
+};
+
+function ProvenanceChip({ source, ageHours }) {
+  if (!source) return null;
+  const meta = SOURCE_LABELS[source] || { text: source, tone: "bg-slate-100 text-slate-600" };
+  const age =
+    ageHours == null ? null : ageHours < 1 ? "<1h old" : `${Math.round(ageHours)}h old`;
+  return (
+    <span className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${meta.tone}`}>
+      {meta.text}
+      {age && <span className="font-normal opacity-70">· {age}</span>}
+    </span>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Small shared bits
 // ---------------------------------------------------------------------------
 
 function RiskPill({ level }) {
+  if (!level) return null;
   const map = {
     Low: "bg-emerald-50 text-emerald-600",
     Moderate: "bg-amber-50 text-amber-600",
     High: "bg-red-50 text-red-600",
   };
   return (
-    <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${map[level]}`}>
+    <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${map[level] || "bg-slate-100 text-slate-500"}`}>
       {level} Risk
     </span>
   );
@@ -28,7 +150,8 @@ function RiskPill({ level }) {
 function ConfidenceRing({ pct, size = 56, label = "Confidence" }) {
   const r = 20;
   const c = 2 * Math.PI * r;
-  const off = c - (pct / 100) * c;
+  const safePct = Math.max(0, Math.min(100, pct ?? 0));
+  const off = c - (safePct / 100) * c;
   return (
     <div className="flex flex-col items-center" style={{ width: size }}>
       <svg width={size} height={size} viewBox="0 0 48 48" className="-rotate-90">
@@ -38,7 +161,7 @@ function ConfidenceRing({ pct, size = 56, label = "Confidence" }) {
           strokeDasharray={c} strokeDashoffset={off} strokeLinecap="round"
         />
       </svg>
-      <span className="text-sm font-bold text-slate-900 -mt-8">{pct}%</span>
+      <span className="text-sm font-bold text-slate-900 -mt-8">{pct != null ? `${safePct}%` : "—"}</span>
       <span className="text-[10px] text-slate-500 mt-6 text-center leading-tight">{label}</span>
     </div>
   );
@@ -57,18 +180,9 @@ function BottomNav({ active, onChange }) {
         const isActive = active === it.id;
         const Icon = it.icon;
         return (
-          <button
-            key={it.id}
-            onClick={() => onChange(it.id)}
-            className="flex flex-col items-center gap-1 px-2 py-1"
-          >
-            <Icon
-              className={`w-5 h-5 ${isActive ? "text-emerald-600" : "text-slate-400"}`}
-              strokeWidth={isActive ? 2.5 : 2}
-            />
-            <span className={`text-[10px] font-medium ${isActive ? "text-emerald-600" : "text-slate-400"}`}>
-              {it.label}
-            </span>
+          <button key={it.id} onClick={() => onChange(it.id)} className="flex flex-col items-center gap-1 px-2 py-1">
+            <Icon className={`w-5 h-5 ${isActive ? "text-emerald-600" : "text-slate-400"}`} strokeWidth={isActive ? 2.5 : 2} />
+            <span className={`text-[10px] font-medium ${isActive ? "text-emerald-600" : "text-slate-400"}`}>{it.label}</span>
           </button>
         );
       })}
@@ -88,14 +202,46 @@ function LightHeader({ title, onBack, right }) {
   );
 }
 
+function ErrorNote({ message }) {
+  if (!message) return null;
+  return (
+    <div className="bg-red-50 text-red-600 text-xs rounded-lg px-3 py-2 mt-2 mb-1">
+      Couldn't reach the PahadLink server — {message}
+    </div>
+  );
+}
+
+function SectionHeader({ title, onViewAll }) {
+  return (
+    <div className="flex items-center justify-between mb-2.5">
+      <h2 className="text-[15px] font-bold text-slate-900">{title}</h2>
+      {onViewAll && <button onClick={onViewAll} className="text-xs font-semibold text-emerald-600">View All</button>}
+    </div>
+  );
+}
+
+function ActionTile({ icon: Icon, label, sub, tone, badge, onClick }) {
+  const tones = { emerald: "bg-emerald-50 text-emerald-600", sky: "bg-sky-50 text-sky-600", red: "bg-red-50 text-red-600" };
+  const labelTone = { emerald: "text-emerald-700", sky: "text-sky-700", red: "text-red-700" };
+  return (
+    <button onClick={onClick} className={`relative flex-1 rounded-2xl p-3.5 flex flex-col items-center gap-1.5 ${tones[tone]}`}>
+      {badge && (
+        <span className="absolute top-2 right-2 bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">{badge}</span>
+      )}
+      <Icon className="w-5 h-5" strokeWidth={2.2} />
+      <span className={`text-sm font-bold ${labelTone[tone]}`}>{label}</span>
+      <span className="text-[11px] text-slate-500">{sub}</span>
+    </button>
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Onboarding screen
+// Onboarding screen (no backend data needed)
 // ---------------------------------------------------------------------------
 
 function OnboardingScreen({ onStart, onLogin }) {
   return (
     <div className="relative flex-1 flex flex-col overflow-hidden bg-slate-950">
-      {/* backdrop: layered mountain silhouettes, code-drawn (no stock photo) */}
       <svg className="absolute inset-0 w-full h-full" viewBox="0 0 400 850" preserveAspectRatio="xMidYMid slice">
         <defs>
           <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
@@ -108,16 +254,13 @@ function OnboardingScreen({ onStart, onLogin }) {
         <polygon points="0,520 90,380 160,470 230,340 320,460 400,400 400,850 0,850" fill="#0f2b28" opacity="0.9" />
         <polygon points="0,620 110,500 200,600 300,480 400,560 400,850 0,850" fill="#123a33" />
         <polygon points="0,700 130,610 260,690 400,630 400,850 0,850" fill="#15473d" />
-        {/* winding road */}
         <path d="M60,850 C120,720 40,650 130,560 C210,480 150,430 220,360" fill="none" stroke="#2a3441" strokeWidth="22" strokeLinecap="round" />
         <path d="M60,850 C120,720 40,650 130,560 C210,480 150,430 220,360" fill="none" stroke="#4b5563" strokeWidth="2" strokeDasharray="10 10" />
       </svg>
       <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
 
       <div className="relative flex items-center justify-end px-5 pt-4">
-        <span className="text-[11px] font-semibold text-white bg-white/10 backdrop-blur px-2.5 py-1 rounded-full">
-          EN
-        </span>
+        <span className="text-[11px] font-semibold text-white bg-white/10 backdrop-blur px-2.5 py-1 rounded-full">EN</span>
       </div>
 
       <div className="relative flex-1 flex flex-col items-center justify-center px-8 text-center">
@@ -129,16 +272,10 @@ function OnboardingScreen({ onStart, onLogin }) {
       </div>
 
       <div className="relative px-6 pb-3 flex flex-col gap-3">
-        <button
-          onClick={onStart}
-          className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-semibold py-3.5 rounded-full shadow-lg shadow-emerald-900/40 transition-colors"
-        >
+        <button onClick={onStart} className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-semibold py-3.5 rounded-full shadow-lg shadow-emerald-900/40 transition-colors">
           Get Started
         </button>
-        <button
-          onClick={onLogin}
-          className="w-full border border-white/30 text-white font-semibold py-3.5 rounded-full"
-        >
+        <button onClick={onLogin} className="w-full border border-white/30 text-white font-semibold py-3.5 rounded-full">
           I'm Already a User
         </button>
       </div>
@@ -160,48 +297,110 @@ function OnboardingScreen({ onStart, onLogin }) {
 }
 
 // ---------------------------------------------------------------------------
-// Home screen
+// Home screen — /api/transit/board, /api/weather/latest, /api/risk-map-data,
+// /api/routes, /api/connectivity/status
 // ---------------------------------------------------------------------------
 
-function ActionTile({ icon: Icon, label, sub, tone, badge, onClick }) {
-  const tones = {
-    emerald: "bg-emerald-50 text-emerald-600",
-    sky: "bg-sky-50 text-sky-600",
-    red: "bg-red-50 text-red-600",
-  };
-  const labelTone = {
-    emerald: "text-emerald-700",
-    sky: "text-sky-700",
-    red: "text-red-700",
-  };
-  return (
-    <button onClick={onClick} className={`relative flex-1 rounded-2xl p-3.5 flex flex-col items-center gap-1.5 ${tones[tone]}`}>
-      {badge && (
-        <span className="absolute top-2 right-2 bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">
-          {badge}
-        </span>
-      )}
-      <Icon className="w-5 h-5" strokeWidth={2.2} />
-      <span className={`text-sm font-bold ${labelTone[tone]}`}>{label}</span>
-      <span className="text-[11px] text-slate-500">{sub}</span>
-    </button>
-  );
-}
-
-function SectionHeader({ title, onViewAll }) {
-  return (
-    <div className="flex items-center justify-between mb-2.5">
-      <h2 className="text-[15px] font-bold text-slate-900">{title}</h2>
-      {onViewAll && (
-        <button onClick={onViewAll} className="text-xs font-semibold text-emerald-600">
-          View All
-        </button>
-      )}
-    </div>
-  );
-}
-
 function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, setJourney }) {
+  const [transitData, setTransitData] = useState(null);
+  const [loadingTransit, setLoadingTransit] = useState(true);
+  const [transitError, setTransitError] = useState(null);
+
+  const [weather, setWeather] = useState(null);
+  const [riskData, setRiskData] = useState([]);
+  const [routesData, setRoutesData] = useState([]);
+  const [connectivity, setConnectivity] = useState(null);
+  const [sideError, setSideError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoadingTransit(true);
+      setTransitError(null);
+      try {
+        const data = await apiGet(`/api/transit/board?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`);
+        if (!cancelled) setTransitData(data);
+      } catch (err) {
+        if (!cancelled) setTransitError(err.message);
+      } finally {
+        if (!cancelled) setLoadingTransit(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [journey.from, journey.to]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await apiGet(`/api/weather/latest?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`);
+        if (!cancelled) setWeather(data);
+      } catch {
+        if (!cancelled) setWeather({ available: false });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [journey.from, journey.to]);
+
+  // Scoped to the current origin for two reasons: the unfiltered endpoint scores all 63
+  // routes (one hazard-model prediction each) just to fill one card, and this still
+  // returns every destination reachable from here, which is what "Popular Routes" needs.
+  //
+  // The dependency array used to be empty, so swapping From/To left the risk and
+  // connectivity cards showing the previous corridor's numbers.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [risk, routes, conn] = await Promise.all([
+          apiGet(`/api/risk-map-data?origin=${encodeURIComponent(journey.from)}`),
+          apiGet("/api/routes"),
+          apiGet("/api/connectivity/status"),
+        ]);
+        if (!cancelled) {
+          setRiskData(risk.routes || []);
+          setRoutesData(routes.routes || []);
+          setConnectivity(conn);
+        }
+      } catch (err) {
+        if (!cancelled) setSideError(err.message);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [journey.from]);
+
+  const currentRisk = pickCorridorRisk(riskData, journey.from, journey.to);
+  const riskLevel = currentRisk ? riskLevelFromStatus(currentRisk.status) : null;
+
+  const popularRoutes = (() => {
+    const seen = new Set();
+    const out = [];
+    for (const r of riskData.filter((r) => r.origin === journey.from)) {
+      if (seen.has(r.destination)) continue;
+      seen.add(r.destination);
+      const meta = routesData.find((x) => x.origin === r.origin && x.destination === r.destination);
+      out.push({ ...r, distance_km: r.distance_km ?? meta?.distance_km });
+      if (out.length >= 3) break;
+    }
+    return out;
+  })();
+
+  const connMeta = (() => {
+    if (!connectivity) return { label: "Checking…", tone: "text-slate-400", sub: "" };
+    const map = {
+      ONLINE: { label: "Good", tone: "text-emerald-600" },
+      LIMITED: { label: "Limited", tone: "text-amber-600" },
+      OFFLINE: { label: "Offline", tone: "text-red-600" },
+      RELAY_AVAILABLE: { label: "Relay Only", tone: "text-amber-600" },
+      NO_RELAY: { label: "Offline", tone: "text-red-600" },
+    };
+    const m = map[connectivity.state] || { label: connectivity.state, tone: "text-slate-600" };
+    const sub = connectivity.unsynced_messages > 0 ? `${connectivity.unsynced_messages} pending sync` : connectivity.state;
+    return { ...m, sub };
+  })();
+
+  const best = transitData?.services?.find((s) => s.route_type === "scheduled") || transitData?.services?.find((s) => s.route_type === "semi_scheduled");
+
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50">
       <div className="bg-slate-900 pb-14 px-4 pt-1 rounded-b-[28px]">
@@ -220,7 +419,6 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
       </div>
 
       <div className="px-4 -mt-10">
-        {/* From/To card */}
         <div className="bg-white rounded-2xl shadow-md shadow-slate-200 p-4 flex items-center gap-3">
           <div className="flex-1">
             <div className="flex items-center gap-2 pb-2.5 mb-2.5 border-b border-slate-100">
@@ -238,68 +436,129 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
               </div>
             </div>
           </div>
-          <button
-            onClick={() => setJourney({ from: journey.to, to: journey.from })}
-            className="w-10 h-10 rounded-full bg-emerald-500 flex items-center justify-center shrink-0"
-          >
+          <button onClick={() => setJourney({ from: journey.to, to: journey.from })} className="w-10 h-10 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
             <ArrowLeftRight className="w-4 h-4 text-white" />
           </button>
         </div>
 
-        {/* Quick actions */}
         <div className="flex gap-3 mt-3">
           <ActionTile icon={Navigation} label="GO" sub="Plan Journey" tone="emerald" onClick={onOpenTransit} />
           <ActionTile icon={Cloud} label="KNOW" sub="Live Updates" tone="sky" onClick={onGoMap} />
           <ActionTile icon={ShieldAlert} label="HELP" sub="Get Assistance" tone="red" badge="SOS" onClick={onOpenHelp} />
         </div>
 
-        {/* Live around you */}
         <div className="mt-5">
           <SectionHeader title="Live Around You" />
           <div className="grid grid-cols-3 gap-2.5">
             <div className="bg-white rounded-xl p-3 shadow-sm shadow-slate-200">
               <CloudRain className="w-4 h-4 text-sky-500 mb-2" />
               <p className="text-[11px] text-slate-400">Weather</p>
-              <p className="text-sm font-bold text-slate-900">18°C</p>
-              <p className="text-[10px] text-slate-400">Light Rain</p>
+              {weather?.available ? (
+                <>
+                  <p className="text-sm font-bold text-slate-900">{Math.round(weather.temperature_c)}°C</p>
+                  <p className="text-[10px] text-slate-400">
+                    {weather.rainfall_mm > 0 ? `${weather.rainfall_mm.toFixed(1)}mm rain` : weather.snow_flag ? "Snow" : "Clear"}
+                  </p>
+                  {/* Never let a simulated or 5-day-old value pass for a live reading. */}
+                  <div className="mt-1">
+                    <ProvenanceChip source={weather.source} ageHours={weather.age_hours} />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-slate-400 mt-1">No reading yet</p>
+                  {/* The backend now explains *why* it has nothing, which is the
+                      difference between an empty state and an apparent bug. */}
+                  {weather?.how_to_populate && (
+                    <p className="text-[9px] text-slate-400 mt-1 leading-tight">
+                      No observations recorded for this corridor yet.
+                    </p>
+                  )}
+                </>
+              )}
             </div>
             <div className="bg-white rounded-xl p-3 shadow-sm shadow-slate-200">
               <AlertTriangle className="w-4 h-4 text-amber-500 mb-2" />
               <p className="text-[11px] text-slate-400">Road Condition</p>
-              <p className="text-sm font-bold text-amber-600 leading-tight">Moderate Risk</p>
-              <p className="text-[10px] text-amber-600">Proceed with Caution</p>
+              {currentRisk ? (
+                <>
+                  <p className={`text-sm font-bold leading-tight ${riskLevel === "High" ? "text-red-600" : riskLevel === "Moderate" ? "text-amber-600" : "text-emerald-600"}`}>
+                    {currentRisk.status}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    Score {Math.round(currentRisk.risk_score)}/100
+                    {currentRisk.variant_count > 1 && ` · worst of ${currentRisk.variant_count} routes`}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-slate-400 mt-1">No data yet</p>
+              )}
             </div>
             <div className="bg-white rounded-xl p-3 shadow-sm shadow-slate-200">
               <Wifi className="w-4 h-4 text-emerald-500 mb-2" />
               <p className="text-[11px] text-slate-400">Connectivity</p>
-              <p className="text-sm font-bold text-emerald-600">Good</p>
-              <p className="text-[10px] text-slate-400">4G</p>
+              <p className={`text-sm font-bold ${connMeta.tone}`}>{connMeta.label}</p>
+              <p className="text-[10px] text-slate-400">{connMeta.sub}</p>
             </div>
           </div>
+          <ErrorNote message={sideError} />
         </div>
 
-        {/* Upcoming transport */}
         <div className="mt-5">
           <SectionHeader title="Upcoming Transport" />
-          <button onClick={onOpenTransit} className="w-full text-left bg-white rounded-2xl p-4 shadow-sm shadow-slate-200">
-            <div className="flex items-center gap-2 mb-3">
-              <Bus className="w-4 h-4 text-slate-700" />
-              <span className="text-sm font-bold text-slate-900 flex-1">Next Bus to Dwarahat</span>
-              <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">LIVE</span>
+          {loadingTransit ? (
+            <div className="bg-white rounded-2xl p-4 shadow-sm shadow-slate-200 animate-pulse">
+              <div className="h-4 bg-slate-200 rounded w-3/4 mb-3" />
+              <div className="h-3 bg-slate-200 rounded w-1/2 mb-2" />
+              <div className="h-8 bg-slate-200 rounded w-full" />
             </div>
-            <p className="text-xs text-slate-500 mb-3">Bus #102 (Almora – Dwarahat)</p>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] text-slate-400">Estimated Arrival</p>
-                <p className="text-xl font-bold text-slate-900">08:16 AM</p>
-                <p className="text-[11px] text-slate-400">(12 minutes remaining)</p>
+          ) : transitError ? (
+            <ErrorNote message={transitError} />
+          ) : best ? (
+            <button onClick={onOpenTransit} className="w-full text-left bg-white rounded-2xl p-4 shadow-sm shadow-slate-200">
+              <div className="flex items-center gap-2 mb-3">
+                <Bus className="w-4 h-4 text-slate-700" />
+                <span className="text-sm font-bold text-slate-900 flex-1">{best.service_name}</span>
+                <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
+                  {best.route_type === "scheduled" ? "SCHEDULED" : "SHARED"}
+                </span>
               </div>
-              <ConfidenceRing pct={85} />
-            </div>
-          </button>
+              {best.route_type === "scheduled" ? (
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[11px] text-slate-400">Expected Window</p>
+                    <p className="text-xl font-bold text-slate-900">
+                      {best.window_label || clockLabel(best.scheduled_departure) || "No service found"}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {best.reliability?.sample_count
+                        ? `from ${best.reliability.sample_count} past trips` +
+                          (best.reliability.lookback_days
+                            ? ` (last ${best.reliability.lookback_days} days)`
+                            : " (all recorded history)")
+                        : "no trip history yet — timetable time only"}
+                    </p>
+                  </div>
+                  <ConfidenceRing pct={Math.round((best.confidence || 0) * 100)} />
+                </div>
+              ) : (
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[11px] text-slate-400">Availability (next 20 min)</p>
+                    <p className="text-xl font-bold text-slate-900">{Math.round((best.availability_probability || 0) * 100)}%</p>
+                    <p className="text-[11px] text-slate-400">estimated, not live-tracked</p>
+                  </div>
+                  <ConfidenceRing pct={Math.round((best.availability_probability || 0) * 100)} label="Availability" />
+                </div>
+              )}
+            </button>
+          ) : (
+            <p className="text-xs text-slate-500 bg-white rounded-2xl p-4 shadow-sm shadow-slate-200">
+              No transit services found for {journey.from} → {journey.to}.
+            </p>
+          )}
         </div>
 
-        {/* Why PahadLink */}
         <div className="mt-5 bg-slate-900 rounded-2xl p-4">
           <h2 className="text-white font-bold text-[15px] mb-3">Why PahadLink?</h2>
           <div className="grid grid-cols-2 gap-3.5">
@@ -318,45 +577,25 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
           </div>
         </div>
 
-        {/* Popular routes */}
         <div className="mt-5">
-          <SectionHeader title="Popular Routes" onViewAll={() => {}} />
+          <SectionHeader title="Popular Routes" />
           <div className="bg-white rounded-2xl shadow-sm shadow-slate-200 divide-y divide-slate-100">
-            {[
-              { r: "Almora → Dwarahat", sub: "2h 15m · 38 km", risk: "Moderate" },
-              { r: "Almora → Bageshwar", sub: "3h 10m · 85 km", risk: "Low" },
-              { r: "Almora → Pithoragarh", sub: "5h 20m · 150 km", risk: "High" },
-            ].map((row, i) => (
-              <div key={i} className="flex items-center justify-between px-4 py-3">
-                <div>
-                  <p className="text-sm font-bold text-slate-900">{row.r}</p>
-                  <p className="text-[11px] text-slate-400">{row.sub}</p>
+            {popularRoutes.length === 0 ? (
+              <p className="text-xs text-slate-400 px-4 py-3">No other routes found from {journey.from} yet.</p>
+            ) : (
+              popularRoutes.map((row, i) => (
+                <div key={i} className="flex items-center justify-between px-4 py-3">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">{row.origin} → {row.destination}</p>
+                    <p className="text-[11px] text-slate-400">{row.distance_km ? `${row.distance_km} km` : "distance unknown"}</p>
+                  </div>
+                  <RiskPill level={riskLevelFromStatus(row.status)} />
                 </div>
-                <RiskPill level={row.risk} />
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
-        {/* Quick actions grid */}
-        <div className="mt-5">
-          <SectionHeader title="Quick Actions" />
-          <div className="grid grid-cols-2 gap-2.5">
-            {[
-              { icon: CarFront, tone: "text-emerald-600", label: "Book Shared Taxi" },
-              { icon: Bus, tone: "text-sky-600", label: "Check Bus Timing" },
-              { icon: AlertTriangle, tone: "text-amber-600", label: "Report Incident" },
-              { icon: Radio, tone: "text-violet-600", label: "My Journey" },
-            ].map((qa, i) => (
-              <button key={i} className="bg-white rounded-xl p-3 flex flex-col items-center gap-1.5 shadow-sm shadow-slate-200">
-                <qa.icon className={`w-5 h-5 ${qa.tone}`} />
-                <span className="text-[11px] font-semibold text-slate-700 text-center leading-tight">{qa.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Emergency SOS */}
         <div className="mt-5 mb-6 bg-slate-900 rounded-2xl p-5 flex flex-col items-center text-center">
           <p className="text-slate-400 text-xs mb-3">Tap for Emergency</p>
           <button onClick={onOpenSOS} className="relative w-16 h-16 rounded-full bg-red-500 flex items-center justify-center">
@@ -371,21 +610,65 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
 }
 
 // ---------------------------------------------------------------------------
-// Live Map screen
+// Live Map screen — /api/community-reports, /api/risk-map-data
 // ---------------------------------------------------------------------------
 
-function LiveMapScreen({ onBack, onOpenTransit }) {
+const REPORT_META = {
+  landslide: { icon: Mountain, tone: "red", label: "Landslide Reported" },
+  fog: { icon: CloudRain, tone: "amber", label: "Fog" },
+  road_blocked: { icon: Construction, tone: "red", label: "Road Blocked" },
+  no_service: { icon: AlertTriangle, tone: "amber", label: "No Service Reported" },
+  taxi_seen: { icon: Bus, tone: "sky", label: "Taxi Sighting" },
+  bus_seen: { icon: Bus, tone: "sky", label: "Bus Sighting" },
+  other: { icon: MessageCircle, tone: "slate", label: "Other Report" },
+};
+
+function severityLabel(sev) {
+  if (sev == null) return null;
+  if (sev >= 4) return "High";
+  if (sev >= 2) return "Moderate";
+  return null;
+}
+
+function LiveMapScreen({ onBack, onOpenTransit, journey }) {
   const [tab, setTab] = useState("Map");
+  const [reports, setReports] = useState([]);
+  const [risk, setRisk] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [reportsData, riskData] = await Promise.all([
+          apiGet(`/api/community-reports?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}&limit=6`),
+          apiGet(`/api/risk-map-data?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`),
+        ]);
+        if (!cancelled) {
+          setReports(reportsData.reports || []);
+          // Same corridor can have several roads; colour the map for the worst one.
+          setRisk(pickCorridorRisk(riskData.routes, journey.from, journey.to));
+        }
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [journey.from, journey.to]);
+
+  const pathColor = risk ? (risk.risk_score >= 70 ? "#ef4444" : risk.risk_score >= 40 ? "#f59e0b" : "#22c55e") : "#22c55e";
+
   return (
     <div className="flex-1 flex flex-col bg-white overflow-hidden">
       <LightHeader title="Live Map" onBack={onBack} right={<SlidersHorizontal className="w-4.5 h-4.5 text-slate-700" />} />
       <div className="flex items-center gap-5 px-4 pt-3 border-b border-slate-100 shrink-0">
         {["Map", "Hazards", "Traffic", "Transit"].map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`text-sm pb-2.5 font-semibold ${tab === t ? "text-emerald-600 border-b-2 border-emerald-500" : "text-slate-400"}`}
-          >
+          <button key={t} onClick={() => setTab(t)} className={`text-sm pb-2.5 font-semibold ${tab === t ? "text-emerald-600 border-b-2 border-emerald-500" : "text-slate-400"}`}>
             {t}
           </button>
         ))}
@@ -395,18 +678,13 @@ function LiveMapScreen({ onBack, onOpenTransit }) {
         <div className="relative h-52 bg-emerald-50 m-4 mb-3 rounded-2xl overflow-hidden">
           <svg className="absolute inset-0 w-full h-full" viewBox="0 0 300 200" preserveAspectRatio="none">
             <rect width="300" height="200" fill="#eef6ee" />
-            <path d="M20,180 C60,140 40,100 90,80 C140,60 160,40 220,20" fill="none" stroke="#22c55e" strokeWidth="4" />
-            <path d="M90,80 C120,90 140,110 160,120" fill="none" stroke="#f59e0b" strokeWidth="4" />
-            <path d="M160,120 C190,140 200,160 210,175" fill="none" stroke="#ef4444" strokeWidth="4" />
+            <path d="M20,180 C60,140 40,100 90,80 C140,60 160,40 220,20" fill="none" stroke={pathColor} strokeWidth="4" />
           </svg>
           <button onClick={onOpenTransit} className="absolute left-[26%] top-[36%] flex flex-col items-center">
             <span className="w-7 h-7 rounded-full bg-slate-900 flex items-center justify-center shadow">
               <Bus className="w-3.5 h-3.5 text-white" />
             </span>
           </button>
-          <span className="absolute left-[50%] top-[54%] flex items-center justify-center">
-            <AlertTriangle className="w-5 h-5 text-amber-500 drop-shadow" fill="white" />
-          </span>
           <span className="absolute right-[16%] top-[8%] flex flex-col items-center">
             <MapPin className="w-6 h-6 text-red-500" fill="white" />
           </span>
@@ -417,6 +695,12 @@ function LiveMapScreen({ onBack, onOpenTransit }) {
               </span>
             ))}
           </div>
+          {risk && (
+            <div className="absolute left-2.5 bottom-2.5 bg-white/90 backdrop-blur rounded-lg px-2.5 py-1.5">
+              <p className="text-[10px] font-bold text-slate-900">{risk.status}</p>
+              <p className="text-[9px] text-slate-500">Score {Math.round(risk.risk_score)}/100</p>
+            </div>
+          )}
         </div>
 
         <div className="px-4">
@@ -445,30 +729,48 @@ function LiveMapScreen({ onBack, onOpenTransit }) {
         </div>
 
         <div className="px-4 mt-4 pb-6">
-          <SectionHeader title="Active Alerts in Area" onViewAll={() => {}} />
-          <div className="flex flex-col gap-2.5">
-            <AlertRow tone="red" icon={AlertTriangle} title="Landslide Reported" time="20 min ago"
-              body="Near Jageshwar Road" extra="2 km ahead" riskLevel="High" />
-            <AlertRow tone="amber" icon={AlertTriangle} title="Heavy Rainfall" time="45 min ago"
-              body="In Almora District" riskLevel="Moderate" />
-            <AlertRow tone="sky" icon={Info} title="Road Work" time="1 hr ago"
-              body="Near Kosi" extra="Minor Delay Possible" />
-          </div>
+          <SectionHeader title="Active Alerts in Area" />
+          {loading ? (
+            <div className="flex flex-col gap-2.5">
+              {[0, 1].map((i) => <div key={i} className="h-16 bg-slate-100 rounded-xl animate-pulse" />)}
+            </div>
+          ) : error ? (
+            <ErrorNote message={error} />
+          ) : reports.length === 0 ? (
+            <p className="text-xs text-slate-400 bg-slate-50 rounded-xl p-3.5">No community reports for {journey.from} → {journey.to} yet.</p>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {reports.map((r) => {
+                const meta = REPORT_META[r.report_type] || { icon: Info, tone: "slate", label: r.report_type };
+                return (
+                  <AlertRow
+                    key={r.id}
+                    tone={meta.tone}
+                    icon={meta.icon}
+                    title={meta.label}
+                    time={timeAgo(r.created_at)}
+                    body={r.description}
+                    riskLevel={severityLabel(r.severity)}
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function AlertRow({ tone, icon: Icon, title, time, body, extra, riskLevel }) {
-  const border = { red: "border-red-500", amber: "border-amber-500", sky: "border-sky-500" }[tone];
-  const iconTone = { red: "text-red-500", amber: "text-amber-500", sky: "text-sky-500" }[tone];
+function AlertRow({ tone, icon: Icon, title, time, body, riskLevel }) {
+  const border = { red: "border-red-500", amber: "border-amber-500", sky: "border-sky-500", slate: "border-slate-300" }[tone];
+  const iconTone = { red: "text-red-500", amber: "text-amber-500", sky: "text-sky-500", slate: "text-slate-400" }[tone];
   const riskTone = { High: "text-red-600", Moderate: "text-amber-600" }[riskLevel] || "text-slate-400";
   return (
     <div className={`bg-white rounded-xl border-l-4 ${border} shadow-sm shadow-slate-100 p-3.5`}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2">
-          <Icon className={`w-4 h-4 mt-0.5 ${iconTone}`} />
+          <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${iconTone}`} />
           <div>
             <p className="text-sm font-bold text-slate-900 leading-tight">{title}</p>
             <p className="text-xs text-slate-500 mt-0.5">{body}</p>
@@ -476,9 +778,9 @@ function AlertRow({ tone, icon: Icon, title, time, body, extra, riskLevel }) {
         </div>
         <span className="text-[10px] text-slate-400 whitespace-nowrap">{time}</span>
       </div>
-      {extra && (
-        <p className="text-[11px] text-slate-500 mt-1.5 ml-6">
-          {extra}{riskLevel && <> · <span className={`font-bold ${riskTone}`}>{riskLevel} Risk</span></>}
+      {riskLevel && (
+        <p className="text-[11px] mt-1.5 ml-6">
+          <span className={`font-bold ${riskTone}`}>{riskLevel} Severity</span>
         </p>
       )}
     </div>
@@ -486,118 +788,219 @@ function AlertRow({ tone, icon: Icon, title, time, body, extra, riskLevel }) {
 }
 
 // ---------------------------------------------------------------------------
-// Transit Details screen
+// Transit Details screen — /api/transit/board (real stops, no fabricated ETAs)
 // ---------------------------------------------------------------------------
 
-function TransitDetailScreen({ onBack }) {
-  const stops = [
-    { name: "Almora Bus Stand", time: "08:00 AM", state: "done" },
-    { name: "Someshwar", time: "08:28 AM", state: "current" },
-    { name: "Kosi", time: "08:45 AM", state: "upcoming" },
-    { name: "Dwarahat", time: "09:05 AM", state: "upcoming" },
-  ];
+function TransitDetailScreen({ onBack, journey }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await apiGet(`/api/transit/board?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`);
+        if (!cancelled) setData(result);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [journey.from, journey.to]);
+
+  const scheduled = data?.services?.find((s) => s.route_type === "scheduled");
+  const semi = data?.services?.find((s) => s.route_type === "semi_scheduled");
+  const primary = scheduled || semi;
+  const stops = primary?.stops || [];
+
   return (
     <div className="flex-1 flex flex-col bg-white overflow-hidden">
       <LightHeader title="Transit Details" onBack={onBack} right={<Bell className="w-4.5 h-4.5 text-slate-700" />} />
       <div className="flex-1 overflow-y-auto">
-        <div className="relative h-40 bg-emerald-50 mx-4 mt-4 rounded-2xl overflow-hidden">
-          <svg className="absolute inset-0 w-full h-full" viewBox="0 0 300 150" preserveAspectRatio="none">
-            <rect width="300" height="150" fill="#eef6ee" />
-            <path d="M40,30 C90,50 100,90 160,100 C200,108 220,120 250,130" fill="none" stroke="#3b82f6" strokeWidth="4" />
-          </svg>
-          <div className="absolute left-[10%] top-[14%] flex flex-col items-center">
-            <span className="w-7 h-7 rounded-full bg-slate-900 flex items-center justify-center shadow">
-              <Bus className="w-3.5 h-3.5 text-white" />
-            </span>
-            <span className="text-[10px] font-semibold text-slate-700 bg-white/80 px-1.5 rounded mt-1">Almora</span>
+        {loading ? (
+          <div className="p-4 space-y-3">
+            <div className="h-40 bg-slate-100 rounded-2xl animate-pulse" />
+            <div className="h-24 bg-slate-100 rounded-2xl animate-pulse" />
           </div>
-          <div className="absolute right-[12%] bottom-[10%] flex flex-col items-center">
-            <MapPin className="w-6 h-6 text-red-500" fill="white" />
-            <span className="text-[10px] font-semibold text-slate-700 bg-white/80 px-1.5 rounded mt-0.5">Dwarahat</span>
-          </div>
-          <div className="absolute left-[34%] top-[10%] bg-white rounded-lg shadow px-2.5 py-1.5">
-            <p className="text-[11px] font-bold text-slate-900">Bus #102</p>
-            <p className="text-[10px] text-slate-500">4.3 km away</p>
-          </div>
-        </div>
-
-        <div className="px-4 mt-4">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <p className="text-base font-bold text-slate-900">Bus #102</p>
-              <p className="text-xs text-slate-500">Almora → Dwarahat</p>
+        ) : error ? (
+          <div className="p-4"><ErrorNote message={error} /></div>
+        ) : !primary ? (
+          <p className="text-sm text-slate-500 p-4">No transit services found for {journey.from} → {journey.to}.</p>
+        ) : (
+          <>
+            <div className="relative h-40 bg-emerald-50 mx-4 mt-4 rounded-2xl overflow-hidden">
+              <svg className="absolute inset-0 w-full h-full" viewBox="0 0 300 150" preserveAspectRatio="none">
+                <rect width="300" height="150" fill="#eef6ee" />
+                <path d="M40,30 C90,50 100,90 160,100 C200,108 220,120 250,130" fill="none" stroke="#3b82f6" strokeWidth="4" />
+              </svg>
+              <div className="absolute left-[10%] top-[14%] flex flex-col items-center">
+                <span className="w-7 h-7 rounded-full bg-slate-900 flex items-center justify-center shadow">
+                  <Bus className="w-3.5 h-3.5 text-white" />
+                </span>
+                <span className="text-[10px] font-semibold text-slate-700 bg-white/80 px-1.5 rounded mt-1">{journey.from}</span>
+              </div>
+              <div className="absolute right-[12%] bottom-[10%] flex flex-col items-center">
+                <MapPin className="w-6 h-6 text-red-500" fill="white" />
+                <span className="text-[10px] font-semibold text-slate-700 bg-white/80 px-1.5 rounded mt-0.5">{journey.to}</span>
+              </div>
+              <div className="absolute left-[34%] top-[10%] bg-white rounded-lg shadow px-2.5 py-1.5">
+                <p className="text-[11px] font-bold text-slate-900">{primary.service_name}</p>
+                <p className="text-[10px] text-slate-500">{primary.vehicle_number || primary.vehicle_type}</p>
+              </div>
             </div>
-            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded-full">LIVE</span>
-          </div>
 
-          <div className="flex items-center justify-between bg-slate-50 rounded-2xl p-4">
-            <div>
-              <p className="text-[11px] text-slate-400">Scheduled Time</p>
-              <p className="text-sm font-bold text-slate-900">08:00 AM</p>
-              <p className="text-[11px] text-slate-400 mt-2.5">Estimated Arrival</p>
-              <p className="text-lg font-bold text-emerald-600">08:16 AM</p>
-              <p className="text-[11px] text-slate-400">(12 minutes remaining)</p>
-            </div>
-            <ConfidenceRing pct={85} label="On-time Confidence" size={64} />
-          </div>
-
-          <div className="mt-4">
-            <p className="text-sm font-bold text-slate-900 mb-2">Current Status</p>
-            <div className="flex items-center gap-2 text-slate-700">
-              <Navigation className="w-4 h-4 text-emerald-500" />
-              <p className="text-sm">Moving towards Someshwar</p>
-            </div>
-            <p className="text-xs text-slate-400 ml-6">4.3 km away from Almora</p>
-            <div className="flex items-center gap-1.5 ml-6 mt-1">
-              <RefreshCw className="w-3 h-3 text-slate-400" />
-              <p className="text-[11px] text-slate-400 italic">Last Updated: 2 min ago</p>
-            </div>
-          </div>
-
-          <div className="mt-5 pb-6">
-            <p className="text-sm font-bold text-slate-900 mb-3">Stops</p>
-            <div className="relative pl-2">
-              <div className="absolute left-[7px] top-2 bottom-2 w-px bg-slate-200" />
-              {stops.map((s, i) => (
-                <div key={i} className="relative flex items-center justify-between py-2.5 pl-6">
-                  <span
-                    className={`absolute left-0 w-3.5 h-3.5 rounded-full ring-4 ring-white ${
-                      s.state === "done" ? "bg-emerald-500" : s.state === "current" ? "bg-sky-500" : "bg-slate-300"
-                    }`}
-                  />
-                  <span className={`text-sm ${s.state === "current" ? "font-bold text-slate-900" : "text-slate-600"}`}>
-                    {s.name}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-400">{s.time}</span>
-                    <Plus className="w-3.5 h-3.5 text-slate-300" />
-                  </div>
+            <div className="px-4 mt-4">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <p className="text-base font-bold text-slate-900">{primary.service_name}</p>
+                  <p className="text-xs text-slate-500">{journey.from} → {journey.to} · {primary.operator}</p>
                 </div>
-              ))}
+                <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded-full">
+                  {primary.route_type === "scheduled" ? "SCHEDULED" : "SHARED TAXI"}
+                </span>
+              </div>
+
+              {primary.route_type === "scheduled" ? (
+                <div className="flex items-center justify-between bg-slate-50 rounded-2xl p-4">
+                  <div>
+                    <p className="text-[11px] text-slate-400">Scheduled Departure</p>
+                    <p className="text-sm font-bold text-slate-900">
+                      {clockLabel(primary.scheduled_departure) || "no service scheduled"}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-2.5">Expected Window</p>
+                    <p className="text-lg font-bold text-emerald-600">
+                      {primary.window_label || (
+                        <span className="text-sm font-semibold text-slate-400">
+                          not enough trip history
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {primary.delay_minutes != null ? `typically ~${primary.delay_minutes} min late` : "no delay history yet"}
+                    </p>
+                  </div>
+                  <ConfidenceRing pct={Math.round((primary.confidence || 0) * 100)} label="Confidence" size={64} />
+                </div>
+              ) : (
+                <div className="flex items-center justify-between bg-slate-50 rounded-2xl p-4">
+                  <div>
+                    <p className="text-[11px] text-slate-400">Availability (next 20 min)</p>
+                    <p className="text-lg font-bold text-emerald-600">{Math.round((primary.availability_probability || 0) * 100)}%</p>
+                    <p className="text-[11px] text-slate-400">~every {primary.frequency_minutes} min · not live-tracked</p>
+                  </div>
+                  <ConfidenceRing pct={Math.round((primary.availability_probability || 0) * 100)} label="Availability" size={64} />
+                </div>
+              )}
+
+              <div className="mt-4">
+                <p className="text-sm font-bold text-slate-900 mb-2">Reliability Behind This Number</p>
+                <p className="text-xs text-slate-500">
+                  {primary.reliability?.sample_count
+                    ? `Based on ${primary.reliability.sample_count} past trips over the last ` +
+                      `${primary.reliability.lookback_days ?? "?"} days, ` +
+                      `${primary.reliability.data_freshness_hours ?? "?"} hours since the last observation.`
+                    : primary.reliability?.note || "No trip history recorded yet for this service."}
+                  {" "}Operator {primary.reliability?.operator_verified ? "is verified" : "is not yet verified"}.
+                  {/* An old sample is still worth showing — but say so, don't imply it's live. */}
+                  {primary.reliability?.stale && (
+                    <span className="text-amber-600">
+                      {" "}The most recent trip on record is over two days old, so treat this
+                      window as historical rather than current.
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <div className="mt-5 pb-6">
+                <p className="text-sm font-bold text-slate-900 mb-1">Route Stops</p>
+                <p className="text-[11px] text-slate-400 mb-3">Static stop order — live vehicle position isn't tracked yet.</p>
+                <div className="relative pl-2">
+                  <div className="absolute left-[7px] top-2 bottom-2 w-px bg-slate-200" />
+                  {stops.map((s, i) => (
+                    <div key={i} className="relative flex items-center justify-between py-2.5 pl-6">
+                      <span className={`absolute left-0 w-3.5 h-3.5 rounded-full ring-4 ring-white ${s.is_major ? "bg-emerald-500" : "bg-slate-300"}`} />
+                      <span className={`text-sm ${s.is_major ? "font-bold text-slate-900" : "text-slate-600"}`}>{s.name}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Get Help screen
+// Get Help screen — POST /api/help/request or /api/community-reports
 // ---------------------------------------------------------------------------
 
-function GetHelpScreen({ onBack, onOpenSOS }) {
-  const categories = [
-    { icon: Wrench, tone: "text-emerald-600 bg-emerald-50", label: "Vehicle Breakdown" },
-    { icon: Circle, tone: "text-violet-600 bg-violet-50", label: "Puncture" },
-    { icon: Fuel, tone: "text-orange-600 bg-orange-50", label: "Fuel Delivery" },
-    { icon: BatteryWarning, tone: "text-red-600 bg-red-50", label: "Battery Problems" },
-    { icon: CarFront, tone: "text-red-600 bg-red-50", label: "Accident" },
-    { icon: HeartPulse, tone: "text-red-600 bg-red-50", label: "Medical Emergency" },
-    { icon: Construction, tone: "text-orange-600 bg-orange-50", label: "Road Blocked" },
-    { icon: MessageCircle, tone: "text-slate-600 bg-slate-100", label: "Other Help" },
-  ];
+const HELP_CATEGORIES = [
+  { icon: Wrench, tone: "text-emerald-600 bg-emerald-50", label: "Vehicle Breakdown", kind: "help", service_type: "mechanic", severity: 2 },
+  { icon: Circle, tone: "text-violet-600 bg-violet-50", label: "Puncture", kind: "help", service_type: "puncture", severity: 1 },
+  { icon: Fuel, tone: "text-orange-600 bg-orange-50", label: "Fuel Delivery", kind: "help", service_type: "fuel", severity: 1 },
+  { icon: BatteryWarning, tone: "text-red-600 bg-red-50", label: "Battery Problems", kind: "help", service_type: "mechanic", severity: 2 },
+  { icon: CarFront, tone: "text-red-600 bg-red-50", label: "Accident", kind: "help", service_type: "police", severity: 4 },
+  { icon: HeartPulse, tone: "text-red-600 bg-red-50", label: "Medical Emergency", kind: "help", service_type: "medical", severity: 5 },
+  { icon: Construction, tone: "text-orange-600 bg-orange-50", label: "Road Blocked", kind: "report", report_type: "road_blocked", severity: 3 },
+  { icon: MessageCircle, tone: "text-slate-600 bg-slate-100", label: "Other Help", kind: "report", report_type: "other", severity: 1 },
+];
+
+function GetHelpScreen({ onBack, onOpenSOS, journey }) {
   const [selected, setSelected] = useState(null);
+  const [location, setLocation] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    getLocation().then(setLocation);
+  }, []);
+
+  async function handleSend() {
+    if (!selected) return;
+    setSubmitting(true);
+    setError(null);
+    setResult(null);
+    try {
+      const loc = location || (await getLocation());
+      if (selected.kind === "help") {
+        const data = await apiPost("/api/help/request", {
+          location_lat: loc.lat,
+          location_lon: loc.lon,
+          problem_type: selected.service_type,
+          severity: selected.severity,
+          description: `${selected.label} reported via app`,
+        });
+        setResult({ kind: "help", data });
+      } else {
+        const data = await apiPost("/api/community-reports", {
+          report_type: selected.report_type,
+          description: `${selected.label} reported via app`,
+          severity: selected.severity,
+          origin: journey.from,
+          destination: journey.to,
+        });
+        setResult({ kind: "report", data });
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function reset() {
+    setSelected(null);
+    setResult(null);
+    setError(null);
+  }
 
   return (
     <div className="flex-1 flex flex-col bg-white overflow-hidden">
@@ -606,86 +1009,154 @@ function GetHelpScreen({ onBack, onOpenSOS }) {
           <ArrowLeft className="w-5 h-5 text-slate-900" />
         </button>
         <h1 className="text-base font-bold text-slate-900">Get Help</h1>
-        <button onClick={onOpenSOS} className="bg-red-500 text-white text-xs font-bold px-3 py-1.5 rounded-full">
-          SOS
-        </button>
+        <button onClick={onOpenSOS} className="bg-red-500 text-white text-xs font-bold px-3 py-1.5 rounded-full">SOS</button>
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pt-4">
-        <p className="text-sm text-slate-500 mb-3">What do you need help with?</p>
-        <div className="grid grid-cols-3 gap-2.5">
-          {categories.map((c, i) => (
-            <button
-              key={i}
-              onClick={() => setSelected(c.label)}
-              className={`flex flex-col items-center gap-2 rounded-2xl p-3 border ${
-                selected === c.label ? "border-emerald-400 ring-2 ring-emerald-100" : "border-slate-100"
-              }`}
-            >
-              <span className={`w-9 h-9 rounded-full flex items-center justify-center ${c.tone}`}>
-                <c.icon className="w-4 h-4" />
-              </span>
-              <span className="text-[10px] font-semibold text-slate-700 text-center leading-tight">{c.label}</span>
+        {result ? (
+          <div className="pb-6">
+            {result.kind === "help" ? (
+              result.data.matched_provider ? (
+                <div className="bg-emerald-50 rounded-2xl p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                    <p className="text-sm font-bold text-emerald-700">Request matched</p>
+                  </div>
+                  <div className="bg-white rounded-xl p-3.5 flex items-center gap-3">
+                    <span className="w-11 h-11 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
+                      <Wrench className="w-5 h-5 text-emerald-600" />
+                    </span>
+                    <div className="flex-1">
+                      <p className="text-sm font-bold text-slate-900">{result.data.matched_provider.name}</p>
+                      <p className="text-xs text-slate-500">{result.data.matched_provider.distance_km} km away</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Trust score {result.data.matched_provider.trust_score}</p>
+                    </div>
+                    {result.data.matched_provider.phone && (
+                      <a href={`tel:${result.data.matched_provider.phone}`} className="w-9 h-9 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
+                        <Phone className="w-4 h-4 text-white" />
+                      </a>
+                    )}
+                  </div>
+                  {/* If we widened the search or crossed service categories to find
+                      anyone, say it plainly. "Request matched" alone would imply we
+                      found exactly what was asked for. */}
+                  {result.data.match && result.data.match.exact_type_match === false && (
+                    <p className="text-[11px] text-amber-700 mt-2 leading-snug">
+                      No {result.data.match.requested_type} responder was available nearby.
+                      This is the closest {result.data.match.service_type} provider
+                      {result.data.match.radius_km ? ` within ${result.data.match.radius_km} km` : ""}.
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500 mt-2">{result.data.all_nearby_count} provider(s) nearby in total.</p>
+                </div>
+              ) : (
+                <div className="bg-amber-50 rounded-2xl p-4">
+                  <p className="text-sm font-bold text-amber-700 mb-1">No provider matched automatically</p>
+                  <p className="text-xs text-amber-700">{result.data.message || "Saved for manual dispatch."}</p>
+                </div>
+              )
+            ) : (
+              <div className="bg-emerald-50 rounded-2xl p-4">
+                <div className="flex items-center gap-2 mb-1">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  <p className="text-sm font-bold text-emerald-700">Report submitted</p>
+                </div>
+                <p className="text-xs text-emerald-700">Thanks — this helps other travelers on {journey.from} → {journey.to}.</p>
+              </div>
+            )}
+            <button onClick={reset} className="w-full border border-slate-200 text-slate-700 font-semibold py-3 rounded-full mt-4">
+              Send another request
             </button>
-          ))}
-        </div>
-
-        <div className="mt-5">
-          <p className="text-sm font-bold text-slate-900 mb-2">Your Location</p>
-          <div className="bg-slate-50 rounded-2xl p-3.5 flex items-start gap-2.5">
-            <MapPin className="w-4 h-4 text-emerald-500 mt-0.5" />
-            <div>
-              <p className="text-sm font-bold text-slate-900">Near Someshwar, Almora</p>
-              <p className="text-xs text-slate-500">Uttarakhand, India</p>
-              <p className="text-[10px] text-slate-400 font-mono mt-1">Lat 29.5935, Long 79.6593</p>
-            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            <p className="text-sm text-slate-500 mb-3">What do you need help with?</p>
+            <div className="grid grid-cols-3 gap-2.5">
+              {HELP_CATEGORIES.map((c, i) => (
+                <button
+                  key={i}
+                  onClick={() => setSelected(c)}
+                  className={`flex flex-col items-center gap-2 rounded-2xl p-3 border ${selected?.label === c.label ? "border-emerald-400 ring-2 ring-emerald-100" : "border-slate-100"}`}
+                >
+                  <span className={`w-9 h-9 rounded-full flex items-center justify-center ${c.tone}`}>
+                    <c.icon className="w-4 h-4" />
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-700 text-center leading-tight">{c.label}</span>
+                </button>
+              ))}
+            </div>
 
-        <div className="mt-4">
-          <p className="text-sm font-bold text-slate-900 mb-2">Nearest Help Available</p>
-          <div className="bg-slate-50 rounded-2xl p-3.5 flex items-center gap-3">
-            <span className="w-11 h-11 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
-              <Wrench className="w-5 h-5 text-emerald-600" />
-            </span>
-            <div className="flex-1">
-              <p className="text-sm font-bold text-slate-900">Rakesh Mechanic</p>
-              <p className="text-xs text-slate-500">4.2 km away</p>
-              <div className="flex items-center gap-1 mt-0.5">
-                <Star className="w-3 h-3 text-amber-400" fill="#fbbf24" />
-                <span className="text-[11px] text-slate-500">4.8 (128 trips)</span>
-                <span className="text-[11px] text-slate-400 ml-1">· ETA: 18-22 min</span>
+            <div className="mt-5">
+              <p className="text-sm font-bold text-slate-900 mb-2">Your Location</p>
+              <div className="bg-slate-50 rounded-2xl p-3.5 flex items-start gap-2.5">
+                <MapPin className="w-4 h-4 text-emerald-500 mt-0.5" />
+                <div>
+                  {location ? (
+                    <>
+                      <p className="text-sm font-bold text-slate-900">{location.approximate ? "Approximate location" : "Current location"}</p>
+                      <p className="text-[10px] text-slate-400 font-mono mt-1">Lat {location.lat.toFixed(4)}, Long {location.lon.toFixed(4)}</p>
+                      {location.approximate && <p className="text-[10px] text-amber-600 mt-0.5">Location permission unavailable — using pilot corridor default.</p>}
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-400">Getting your location…</p>
+                  )}
+                </div>
               </div>
             </div>
-            <button className="w-9 h-9 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
-              <Phone className="w-4 h-4 text-white" />
-            </button>
-          </div>
-        </div>
 
-        <button onClick={onOpenSOS} className="w-full bg-red-500 text-white font-bold py-3.5 rounded-full mt-6">
-          Send Help Request
-        </button>
-        <p className="text-center text-[11px] text-slate-400 mt-2 mb-6">
-          Your request will be shared with nearby helpers
-        </p>
+            <ErrorNote message={error} />
+
+            <button
+              onClick={handleSend}
+              disabled={!selected || submitting}
+              className="w-full bg-red-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold py-3.5 rounded-full mt-6 flex items-center justify-center gap-2"
+            >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {submitting ? "Sending…" : "Send Help Request"}
+            </button>
+            <p className="text-center text-[11px] text-slate-400 mt-2 mb-6">Your request will be shared with nearby helpers</p>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// SOS screen
+// SOS screen — press & hold, then POST /api/help/request (severity 5, medical)
 // ---------------------------------------------------------------------------
 
 function SOSScreen({ onBack }) {
   const [holding, setHolding] = useState(false);
   const [progress, setProgress] = useState(0);
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
   const rafRef = useRef(null);
   const startRef = useRef(0);
 
   const HOLD_MS = 3000;
+
+  async function triggerEmergency() {
+    setSending(true);
+    setError(null);
+    try {
+      const loc = await getLocation();
+      const data = await apiPost("/api/help/request", {
+        location_lat: loc.lat,
+        location_lon: loc.lon,
+        problem_type: "medical",
+        severity: 5,
+        description: "Emergency SOS triggered from app",
+      });
+      setResult({ data, approximate: loc.approximate });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSending(false);
+    }
+  }
 
   const step = (ts) => {
     if (!startRef.current) startRef.current = ts;
@@ -694,6 +1165,7 @@ function SOSScreen({ onBack }) {
     if (pct >= 100) {
       setSent(true);
       setHolding(false);
+      triggerEmergency();
       return;
     }
     rafRef.current = requestAnimationFrame(step);
@@ -731,39 +1203,61 @@ function SOSScreen({ onBack }) {
       <div className="flex-1 flex flex-col items-center justify-center px-8 text-center">
         {sent ? (
           <>
-            <CheckCircle2 className="w-16 h-16 text-emerald-400 mb-4" />
-            <h2 className="text-white text-xl font-bold">Alert Sent</h2>
-            <p className="text-slate-400 text-sm mt-2">
-              Nearby helpers and your emergency contacts have been notified with your live location.
-            </p>
-            <button onClick={onBack} className="mt-8 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">
-              Back to Safety
-            </button>
+            {sending ? (
+              <>
+                <Loader2 className="w-12 h-12 text-white animate-spin mb-4" />
+                <p className="text-slate-300 text-sm">Sending your alert…</p>
+              </>
+            ) : error ? (
+              <>
+                <AlertTriangle className="w-14 h-14 text-amber-400 mb-4" />
+                <h2 className="text-white text-lg font-bold">Couldn't reach the server</h2>
+                <p className="text-slate-400 text-sm mt-2">{error}</p>
+                <button onClick={triggerEmergency} className="mt-6 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">Try again</button>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-16 h-16 text-emerald-400 mb-4" />
+                <h2 className="text-white text-xl font-bold">Alert Sent</h2>
+                {result?.data?.matched_provider ? (
+                  <>
+                    <p className="text-slate-400 text-sm mt-2">
+                      {result.data.matched_provider.name} ({result.data.matched_provider.distance_km} km away) has been notified.
+                    </p>
+                    {/* In an emergency it matters a great deal whether the person
+                        coming is a medic or a mechanic. Never blur that. */}
+                    {result.data.match && result.data.match.exact_type_match === false && (
+                      <p className="text-amber-400 text-xs mt-2 max-w-xs">
+                        This is a {result.data.match.service_type} provider, not
+                        {" "}{result.data.match.requested_type}. No{" "}
+                        {result.data.match.requested_type} responder was registered nearby.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-slate-400 text-sm mt-2">
+                    {result?.data?.message || "No provider matched automatically — your request was saved for manual dispatch."}
+                  </p>
+                )}
+                {result?.approximate && <p className="text-amber-400 text-xs mt-2">Used an approximate location — precise location wasn't available.</p>}
+              </>
+            )}
+            <button onClick={onBack} className="mt-8 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">Back to Safety</button>
           </>
         ) : (
           <>
             <p className="text-slate-400 text-xs mb-6">Press &amp; hold the button for 3 seconds</p>
             <button
-              onMouseDown={start}
-              onMouseUp={stop}
-              onMouseLeave={stop}
-              onTouchStart={start}
-              onTouchEnd={stop}
+              onMouseDown={start} onMouseUp={stop} onMouseLeave={stop}
+              onTouchStart={start} onTouchEnd={stop}
               className="relative w-32 h-32 flex items-center justify-center select-none"
             >
-              {holding && (
-                <span className="absolute inset-0 rounded-full bg-red-500 animate-ping opacity-30" />
-              )}
+              {holding && <span className="absolute inset-0 rounded-full bg-red-500 animate-ping opacity-30" />}
               <svg width="128" height="128" viewBox="0 0 100 100" className="absolute -rotate-90">
                 <circle cx="50" cy="50" r={r} fill="none" stroke="#3f1d1d" strokeWidth="5" />
-                <circle
-                  cx="50" cy="50" r={r} fill="none" stroke="#ef4444" strokeWidth="5"
-                  strokeDasharray={c} strokeDashoffset={c - (progress / 100) * c} strokeLinecap="round"
-                />
+                <circle cx="50" cy="50" r={r} fill="none" stroke="#ef4444" strokeWidth="5" strokeDasharray={c} strokeDashoffset={c - (progress / 100) * c} strokeLinecap="round" />
               </svg>
-              <span className="relative w-20 h-20 rounded-full bg-red-500 flex items-center justify-center text-white font-extrabold text-lg">
-                SOS
-              </span>
+              <span className="relative w-20 h-20 rounded-full bg-red-500 flex items-center justify-center text-white font-extrabold text-lg">SOS</span>
             </button>
             <p className="text-slate-500 text-[11px] mt-6">Release to cancel</p>
           </>
@@ -801,9 +1295,9 @@ export default function PahadLinkApp() {
   if (!started) {
     content = <OnboardingScreen onStart={() => setStarted(true)} onLogin={() => setStarted(true)} />;
   } else if (pushed === "transit") {
-    content = <TransitDetailScreen onBack={() => setPushed(null)} />;
+    content = <TransitDetailScreen onBack={() => setPushed(null)} journey={journey} />;
   } else if (pushed === "help") {
-    content = <GetHelpScreen onBack={() => setPushed(null)} onOpenSOS={() => setPushed("sos")} />;
+    content = <GetHelpScreen onBack={() => setPushed(null)} onOpenSOS={() => setPushed("sos")} journey={journey} />;
   } else if (pushed === "sos") {
     content = <SOSScreen onBack={() => setPushed(null)} />;
   } else if (tab === "home") {
@@ -818,7 +1312,7 @@ export default function PahadLinkApp() {
       />
     );
   } else if (tab === "map") {
-    content = <LiveMapScreen onBack={() => setTab("home")} onOpenTransit={() => setPushed("transit")} />;
+    content = <LiveMapScreen onBack={() => setTab("home")} onOpenTransit={() => setPushed("transit")} journey={journey} />;
   } else if (tab === "bookings") {
     content = <PlaceholderScreen title="Your Bookings" icon={Calendar} />;
   } else {
@@ -831,12 +1325,7 @@ export default function PahadLinkApp() {
     <div className="min-h-screen w-full flex items-center justify-center bg-slate-100 py-8">
       <div
         className="relative flex flex-col w-full bg-white overflow-hidden"
-        style={{
-          maxWidth: 390,
-          height: 820,
-          borderRadius: 44,
-          boxShadow: "0 30px 60px -20px rgba(15,23,42,0.35), 0 0 0 10px #0f172a",
-        }}
+        style={{ maxWidth: 390, height: 820, borderRadius: 44, boxShadow: "0 30px 60px -20px rgba(15,23,42,0.35), 0 0 0 10px #0f172a" }}
       >
         {content}
         {showBottomNav && <BottomNav active={tab} onChange={setTab} />}

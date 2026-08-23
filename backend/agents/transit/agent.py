@@ -19,23 +19,23 @@ class TransitAgent:
     def __init__(self, db: Session):
         self.db = db
 
-    def _get_historical_delay_statistics(self, route_id: int, days=7):
-        """
-        For a scheduled route, summarise completed trips over the last `days`.
+    # Widening ladder for the trip-history lookback. See
+    # _get_historical_delay_statistics for why this exists.
+    LOOKBACK_LADDER_DAYS = (7, 30, 90, None)   # None = all recorded history
 
-        Returns a dict with:
-          - median_delay, std_delay  (departure delay in minutes)
-          - travel_median, travel_std (in-vehicle travel time in minutes)
-          - count                     (number of completed trips used)
-          - last_observed             (datetime of most recent completed departure, or None)
-        Returns None values / count 0 when there is no history.
+    def _delay_stats_within(self, route_id: int, days):
         """
-        cutoff = datetime.now() - timedelta(days=days)
-        trips = self.db.query(models.TransitTrip).join(models.TransitSchedule).filter(
+        Summarise completed trips for a route within the last ``days``
+        (``days=None`` means no cutoff at all). Returns count 0 when there is nothing.
+        """
+        query = self.db.query(models.TransitTrip).join(models.TransitSchedule).filter(
             models.TransitSchedule.route_id == route_id,
             models.TransitTrip.status == "completed",
-            models.TransitTrip.actual_departure_datetime >= cutoff
-        ).all()
+        )
+        if days is not None:
+            cutoff = datetime.now() - timedelta(days=days)
+            query = query.filter(models.TransitTrip.actual_departure_datetime >= cutoff)
+        trips = query.all()
 
         delays = []
         travel_times = []
@@ -55,6 +55,7 @@ class TransitAgent:
             return {
                 "median_delay": None, "std_delay": None, "count": 0,
                 "travel_median": None, "travel_std": None, "last_observed": None,
+                "lookback_days": days,
             }
         return {
             "median_delay": float(np.median(delays)),
@@ -63,33 +64,88 @@ class TransitAgent:
             "travel_median": float(np.median(travel_times)) if travel_times else None,
             "travel_std": float(np.std(travel_times)) if travel_times else None,
             "last_observed": last_observed,
+            "lookback_days": days,
         }
+
+    def _get_historical_delay_statistics(self, route_id: int, days=7):
+        """
+        Summarise completed trips for a scheduled route, widening the lookback until
+        some history is found.
+
+        Returns a dict with:
+          - median_delay, std_delay   (departure delay in minutes)
+          - travel_median, travel_std (in-vehicle travel time in minutes)
+          - count                     (number of completed trips used)
+          - last_observed             (most recent completed departure, or None)
+          - lookback_days             (the window that actually produced the numbers)
+
+        BUGFIX — why the ladder exists: this used to be a hard 7-day cutoff measured
+        from ``datetime.now()``. Trip history is a fixed set of rows, so as real time
+        moves forward those rows fall out of the window and the method starts returning
+        count 0. At that point ``_build_scheduled_service`` cannot compute a delay
+        median, so ``window_label`` becomes None and the UI shows a bare "—" with "from
+        0 past trips" — the app appears broken purely because the data got older. The
+        shipped database ends on 2026-08-17, so a 7-day window empties out around
+        2026-08-24 and everything after that date looks like a failure.
+
+        Widening instead of failing keeps the estimate available, and ``lookback_days``
+        plus ``data_freshness_hours`` tell the caller how stale the evidence is, so the
+        UI can stay honest about it rather than implying the numbers are current.
+        """
+        ladder = [d for d in self.LOOKBACK_LADDER_DAYS if d is None or d >= days]
+        if days not in ladder:
+            ladder.insert(0, days)
+        for window in ladder:
+            stats = self._delay_stats_within(route_id, window)
+            if stats["count"] > 0:
+                return stats
+        return stats   # no history at any window; last result carries count 0
 
     def _get_next_scheduled_departure(self, route_id: int, after_time: datetime):
         """
-        Get the next scheduled departure for a route after a given time.
+        Next scheduled departure strictly after ``after_time``.
+
+        ``scheduled_departure_time`` is stored as a full datetime whose date part is
+        just the day the row was seeded, so only its clock time is meaningful — the
+        time-of-day is projected onto today and, if that has already passed, tomorrow.
+
+        Two bugs used to live here:
+
+        1. ``day_of_week`` was ignored entirely. A Sunday-only service was reported as
+           departing on a Wednesday. Rows now only apply on days they actually run
+           (``day_of_week`` is 0=Monday..6=Sunday; NULL means "runs daily").
+        2. The old loop appended a candidate for *every* schedule row on both today and
+           tomorrow, so "tomorrow 07:00" competed with "today 15:00" — which is correct
+           only because it later sorts and takes the minimum. That works, but it hides
+           the real question (does this service run today at all?), which is what
+           made bug 1 invisible.
         """
         schedules = self.db.query(models.TransitSchedule).filter(
             models.TransitSchedule.route_id == route_id,
             models.TransitSchedule.status == "active"
         ).all()
-        # For prototype, we only consider schedules for today/next day
-        today = after_time.date()
-        upcoming = []
-        for sched in schedules:
-            dep_time = sched.scheduled_departure_time.time()
-            # Try today first
-            candidate = datetime.combine(today, dep_time)
-            if candidate > after_time:
-                upcoming.append(candidate)
-            # If no upcoming today, also try tomorrow
-            elif candidate <= after_time:
-                candidate_tomorrow = datetime.combine(today + timedelta(days=1), dep_time)
-                upcoming.append(candidate_tomorrow)
-        if not upcoming:
+        if not schedules:
             return None
-        upcoming.sort()
-        return upcoming[0]
+
+        # Look ahead up to a week so a service that runs on one weekday is still found.
+        for day_offset in range(0, 8):
+            day = after_time.date() + timedelta(days=day_offset)
+            weekday = day.weekday()          # 0=Mon .. 6=Sun
+            candidates = []
+            for sched in schedules:
+                dow = getattr(sched, "day_of_week", None)
+                if dow is not None and int(dow) != weekday:
+                    continue                 # this service does not run on this day
+                raw = sched.scheduled_departure_time
+                if raw is None:
+                    continue
+                dep_time = raw.time() if hasattr(raw, "time") else raw
+                candidate = datetime.combine(day, dep_time)
+                if candidate > after_time:
+                    candidates.append(candidate)
+            if candidates:
+                return min(candidates)
+        return None
 
     @staticmethod
     def _fmt_window(low_dt: datetime, high_dt: datetime) -> str:
@@ -209,6 +265,7 @@ class TransitAgent:
                 sample_count=count,
                 last_observed=stats["last_observed"],
                 operator=operator,
+                lookback_days=stats.get("lookback_days"),
             ),
             "stops": self._get_stops_for_route(route.id),
         }
@@ -256,7 +313,8 @@ class TransitAgent:
         }
 
     @staticmethod
-    def _reliability_meta(sample_count, last_observed, operator, note=None):
+    def _reliability_meta(sample_count, last_observed, operator, note=None,
+                          lookback_days=None):
         """
         Bundle the evidence behind a service's numbers so the UI can be honest about
         how much to trust them: how many past trips informed the estimate, how fresh
@@ -270,6 +328,10 @@ class TransitAgent:
         return {
             "sample_count": sample_count,
             "data_freshness_hours": freshness_hours,
+            # How far back we had to look to find any trips, and whether that evidence
+            # is old enough that the UI should hedge harder than usual.
+            "lookback_days": lookback_days,
+            "stale": (freshness_hours is not None and freshness_hours > 48),
             "operator_verified": bool(operator.is_verified),
             "operator_reliability": round(float(operator.reliability_score), 2),
             "note": note,

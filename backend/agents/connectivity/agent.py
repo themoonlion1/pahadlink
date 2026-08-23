@@ -63,5 +63,10 @@ class ConnectivityAgent:
             "state": state,
             "unsynced_messages": unsynced_count,
             "nearby_devices": nearby_devices,
-            "is_offline": state in ("OFFLINE", "NO_RELAY") or unsynced_count > 0,
+            # BUGFIX: `or unsynced_count > 0` meant a single queued message made the app
+            # report itself offline while it was demonstrably online (it had just talked
+            # to the server to ask). Having a backlog is a separate fact from being
+            # offline, so it is reported separately.
+            "is_offline": state in ("OFFLINE", "NO_RELAY"),
+            "has_pending_sync": unsynced_count > 0,
         }

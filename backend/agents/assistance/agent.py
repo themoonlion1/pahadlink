@@ -4,6 +4,30 @@ from sqlalchemy.orm import Session
 from backend import models
 
 class AssistanceAgent:
+    # Not every problem has its own provider category in the directory. "police" is the
+    # clearest failure: the app sends problem_type="police" when a user reports an
+    # accident, but the service_provider table contains no police rows at all (its types
+    # are mechanic, puncture, fuel, towing, medical, general, food, accommodation,
+    # electric_charge). An exact-type match therefore found nothing and *every* accident
+    # came back "no provider matched" — the worst possible moment to return nothing.
+    #
+    # Falling back to a related category is better than silence, as long as the response
+    # says plainly that it is not what was asked for.
+    PROBLEM_TYPE_FALLBACKS = {
+        "police": ["towing", "medical", "general"],
+        "accident": ["towing", "medical", "general"],
+        "medical": ["general"],
+        "mechanic": ["towing", "puncture", "general"],
+        "puncture": ["mechanic", "general"],
+        "fuel": ["general", "mechanic"],
+        "towing": ["mechanic", "general"],
+        "battery": ["mechanic", "towing", "general"],
+    }
+
+    # Mountain roads are sparse: 20 km can contain nobody at all. Try close first, then
+    # widen, and report which radius produced the match.
+    SEARCH_RADII_KM = (20.0, 50.0)
+
     def __init__(self, db: Session):
         self.db = db
 
@@ -35,6 +59,53 @@ class AssistanceAgent:
         results.sort(key=lambda x: (x["distance_km"], -x["provider"].trust_score))
         return results
 
+    def find_providers_for_problem(self, lat: float, lon: float, problem_type: str,
+                                   radius_km: float = None):
+        """
+        Find providers for a reported problem, degrading gracefully rather than
+        returning nothing.
+
+        Order of attempts: the exact service type, then related types (see
+        PROBLEM_TYPE_FALLBACKS), then any provider at all — each at an increasing
+        radius. Returns ``(results, match)`` where ``match`` records how the result was
+        obtained so the caller can be honest about it:
+
+            {"requested_type": "police", "service_type": "towing",
+             "exact_type_match": False, "radius_km": 20.0}
+        """
+        radii = (radius_km,) if radius_km else self.SEARCH_RADII_KM
+        chain = [problem_type] + self.PROBLEM_TYPE_FALLBACKS.get(problem_type, [])
+
+        for radius in radii:
+            for position, service_type in enumerate(chain):
+                found = self.find_nearby_providers(
+                    lat, lon, service_type=service_type, radius_km=radius
+                )
+                if found:
+                    return found, {
+                        "requested_type": problem_type,
+                        "service_type": service_type,
+                        "exact_type_match": position == 0,
+                        "radius_km": radius,
+                    }
+
+        # Last resort: anyone within the widest radius. A food stall that can relay a
+        # message is still better than an empty result on a mountain road.
+        found = self.find_nearby_providers(lat, lon, service_type=None, radius_km=radii[-1])
+        if found:
+            return found, {
+                "requested_type": problem_type,
+                "service_type": "any",
+                "exact_type_match": False,
+                "radius_km": radii[-1],
+            }
+        return [], {
+            "requested_type": problem_type,
+            "service_type": None,
+            "exact_type_match": False,
+            "radius_km": radii[-1],
+        }
+
     def create_help_request(self, location_lat: float, location_lon: float, problem_type: str, severity: int, description: str = None, user_id=None):
         # Create help request record
         help_req = models.HelpRequest(
@@ -52,8 +123,10 @@ class AssistanceAgent:
         self.db.commit()
         self.db.refresh(help_req)
 
-        # Find matching providers
-        nearby = self.find_nearby_providers(location_lat, location_lon, service_type=problem_type)
+        # Find matching providers, widening the search rather than giving up.
+        nearby, match = self.find_providers_for_problem(
+            location_lat, location_lon, problem_type
+        )
         if nearby:
             # Assign best provider
             best = nearby[0]
@@ -73,6 +146,15 @@ class AssistanceAgent:
                     "phone": best["provider"].phone,
                 },
                 "all_nearby_count": len(nearby),
+                "match": match,
+                # Say so when the responder is not the category that was asked for,
+                # instead of quietly presenting a tow truck as if it were the police.
+                "message": (
+                    None if match["exact_type_match"] else
+                    f"No '{match['requested_type']}' provider is listed nearby — showing "
+                    f"the closest '{match['service_type']}' provider within "
+                    f"{match['radius_km']:.0f} km instead."
+                ),
             }
         else:
             return {
@@ -80,7 +162,11 @@ class AssistanceAgent:
                 "help_request_id": help_req.id,
                 "matched_provider": None,
                 "all_nearby_count": 0,
-                "message": "No nearby providers found. Request saved for manual dispatch.",
+                "match": match,
+                "message": (
+                    f"No providers of any type found within {match['radius_km']:.0f} km. "
+                    f"Request saved for manual dispatch."
+                ),
             }
 
     def get_help_request(self, request_id: int):

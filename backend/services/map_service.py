@@ -47,13 +47,29 @@ TOWN_COORDS = {
     "Devprayag": (30.1500, 78.6000),
 }
 
-def get_route_risk_data(db: Session):
+def get_route_risk_data(db: Session, origin: str = None, destination: str = None):
     """
-    For each route in the database, compute risk score using HazardAgent.
-    Returns a list of dicts with origin, destination, risk_score, status, and coordinates.
+    Compute a risk score per route using HazardAgent.
+
+    Returns a list of dicts with route_id, origin, destination, terrain_type,
+    distance_km, risk_score, status and coordinates.
+
+    Pass ``origin``/``destination`` to score a single corridor. Each route costs one
+    hazard-model prediction, so scoring all of them to render one card is wasteful —
+    callers that need a single corridor should say so.
+
+    Note ``route_id`` in the output: a corridor may have more than one variant (the
+    pilot corridor has both a mountain and a valley road under the same origin and
+    destination), and callers need to tell them apart rather than assuming the first
+    match is the right one.
     """
     hazard_agent = HazardAgent(db)
-    routes = db.query(models.Route).all()
+    query = db.query(models.Route)
+    if origin:
+        query = query.filter(models.Route.origin == origin)
+    if destination:
+        query = query.filter(models.Route.destination == destination)
+    routes = query.order_by(models.Route.id).all()
     data = []
     for route in routes:
         try:
@@ -66,10 +82,15 @@ def get_route_risk_data(db: Session):
         origin_coords = TOWN_COORDS.get(route.origin)
         dest_coords = TOWN_COORDS.get(route.destination)
         data.append({
+            "route_id": route.id,
             "origin": route.origin,
             "destination": route.destination,
+            "terrain_type": route.terrain_type,
+            "distance_km": route.distance_km,
             "risk_score": risk["risk_score"],
             "status": risk["status"],
+            "confidence": risk.get("confidence"),
+            "reasons": risk.get("reasons", []),
             "origin_coords": origin_coords,
             "dest_coords": dest_coords,
         })

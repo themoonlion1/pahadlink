@@ -17,9 +17,15 @@ app = FastAPI(
     version="0.1.0",
     description="Multi-agent AI platform for mountain mobility and safety",
 )
+# BUGFIX: the Vite dev-server port is not guaranteed. If 5173 is already in use, Vite
+# silently starts on 5174/5175/..., and a hardcoded origin list then makes the browser
+# block *every* API call. The symptom is nasty because the app still renders: each card
+# just shows "Couldn't reach the PahadLink server". Allowing any localhost port removes
+# that whole failure class in development. Restrict this to real origins before deploying.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -55,6 +61,14 @@ class OfflineMessageRequest(BaseModel):
 class ConnectivitySetStateRequest(BaseModel):
     state: str  # ONLINE, LIMITED, OFFLINE, RELAY_AVAILABLE, NO_RELAY
 
+class CommunityReportRequest(BaseModel):
+    report_type: str
+    description: str
+    severity: Optional[int] = None
+    origin: Optional[str] = None
+    destination: Optional[str] = None
+    user_id: Optional[int] = None
+
 # ========== Dependency ==========
 def get_db():
     db = SessionLocal()
@@ -71,14 +85,23 @@ def health_check():
 # ========== Route Listing ==========
 @app.get("/api/routes")
 def get_all_routes(db=Depends(get_db)):
-    routes = db.query(models.Route).all()
+    routes = db.query(models.Route).order_by(models.Route.id).all()
+    # BUGFIX: `id` used to be omitted. One corridor can legitimately have several
+    # variants (Almora->Dwarahat exists twice: a 32 km mountain road and a 36.8 km
+    # valley road), so without an id the client cannot tell them apart and any
+    # `.find(o === origin && d === destination)` silently picks whichever happens to
+    # come first. Terrain and base score are exposed for the same reason.
     return {
         "routes": [
             {
+                "id": r.id,
                 "origin": r.origin,
                 "destination": r.destination,
                 "distance_km": r.distance_km,
                 "terrain_type": r.terrain_type,
+                "elevation_m": r.elevation_m,
+                "slope_degree": r.slope_degree,
+                "base_hazard_score": r.base_hazard_score,
             }
             for r in routes
         ]
@@ -129,6 +152,110 @@ def transit_board(origin: str, destination: str, target_time: Optional[str] = No
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+# ========== Weather (latest observation for a corridor) ==========
+@app.get("/api/weather/latest")
+def get_latest_weather(origin: str, destination: str, db=Depends(get_db)):
+    """
+    Latest real observation behind the hazard score, exposed directly so the UI can
+    show it (temperature, rainfall, etc.) without re-deriving it from the risk score.
+    """
+    from backend.agents.hazard import HazardAgent
+    agent = HazardAgent(db)
+    route = agent.get_route(origin, destination)
+    if not route:
+        raise HTTPException(status_code=404, detail="Route not found")
+    w = agent.get_latest_weather(route.id)
+    if not w:
+        # BUGFIX: this used to return a bare {"available": false}, which the UI could
+        # only render as "No reading yet" — indistinguishable from a bug. The pilot
+        # corridor genuinely has zero observations (Phase 1 purged the synthetic rows
+        # and the Open-Meteo poller has not been run yet), so say exactly that and tell
+        # the caller how to fix it. An honest empty state beats a mystery blank.
+        return {
+            "available": False,
+            "route_id": route.id,
+            "reason": (
+                f"No weather observations recorded for {origin} to {destination} "
+                f"(route {route.id}) yet."
+            ),
+            "how_to_populate": "python scripts/poll_open_meteo.py --backfill 3",
+        }
+
+    age_hours = None
+    if w.timestamp:
+        age_hours = round((datetime.now() - w.timestamp).total_seconds() / 3600.0, 1)
+    return {
+        "available": True,
+        "route_id": route.id,
+        "timestamp": w.timestamp.isoformat() if w.timestamp else None,
+        "temperature_c": w.temperature_c,
+        "rainfall_mm": w.rainfall_mm,
+        "visibility_km": w.visibility_km,
+        "wind_speed_kmh": w.wind_speed_kmh,
+        "snow_flag": bool(w.snow_flag),
+        "source": w.source,
+        # Provenance and freshness travel with the reading so the UI never has to
+        # imply a 5-day-old simulated value is a live measurement.
+        "age_hours": age_hours,
+        "stale": (age_hours is not None and age_hours > 6),
+        "is_real_observation": w.source in ("open_meteo", "real"),
+    }
+
+# ========== Community Reports ==========
+@app.get("/api/community-reports")
+def list_community_reports(limit: int = 10, origin: Optional[str] = None,
+                           destination: Optional[str] = None, db=Depends(get_db)):
+    """Recent community-sourced reports (landslide, fog, taxi/bus sightings, etc.)."""
+    route_id = None
+    if origin and destination:
+        route = db.query(models.Route).filter_by(origin=origin, destination=destination).first()
+        route_id = route.id if route else None
+        if route_id is None:
+            return {"reports": []}
+
+    query = db.query(models.CommunityReport)
+    if route_id is not None:
+        query = query.filter_by(route_id=route_id)
+    reports = query.order_by(models.CommunityReport.created_at.desc()).limit(limit).all()
+
+    result = []
+    for r in reports:
+        route = db.query(models.Route).filter_by(id=r.route_id).first() if r.route_id else None
+        result.append({
+            "id": r.id,
+            "report_type": r.report_type,
+            "description": r.description,
+            "severity": r.severity,
+            "confidence": r.confidence,
+            "verified_count": r.verified_count,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "route": {"origin": route.origin, "destination": route.destination} if route else None,
+        })
+    return {"reports": result}
+
+@app.post("/api/community-reports")
+def create_community_report(request: CommunityReportRequest, db=Depends(get_db)):
+    route_id = None
+    if request.origin and request.destination:
+        route = db.query(models.Route).filter_by(
+            origin=request.origin, destination=request.destination
+        ).first()
+        route_id = route.id if route else None
+
+    report = models.CommunityReport(
+        user_id=request.user_id,
+        route_id=route_id,
+        report_type=request.report_type,
+        description=request.description,
+        severity=request.severity,
+        source="app_user",
+        confidence=0.5,
+    )
+    db.add(report)
+    db.commit()
+    db.refresh(report)
+    return {"success": True, "report_id": report.id}
+
 # ========== Emergency Detection ==========
 @app.post("/api/emergency/detect")
 def emergency_detect(request: EmergencyRequest, db=Depends(get_db)):
@@ -168,9 +295,18 @@ def get_emergency_events(db=Depends(get_db), limit: int = 10):
 
 # ========== Risk Map Data ==========
 @app.get("/api/risk-map-data")
-def get_risk_map_data(db=Depends(get_db)):
+def get_risk_map_data(origin: Optional[str] = None, destination: Optional[str] = None,
+                      db=Depends(get_db)):
+    """
+    Risk for every route, or just one corridor when origin/destination are given.
+
+    The filter matters for more than tidiness: scoring every route runs the hazard
+    model once per route (63 of them here), and the home screen only ever needs one
+    corridor. Unfiltered, opening the app did 63 model predictions to render a single
+    card.
+    """
     from backend.services.map_service import get_route_risk_data
-    data = get_route_risk_data(db)
+    data = get_route_risk_data(db, origin=origin, destination=destination)
     return {"routes": data}
 
 # ========== Offline Communication ==========

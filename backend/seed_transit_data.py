@@ -139,7 +139,11 @@ def seed_schedules(db, bus_route, taxi_route, vehicles):
         sched = models.TransitSchedule(
             route_id=bus_route.id,
             vehicle_id=vehicles[0].id if idx % 2 == 0 else vehicles[1].id,
-            day_of_week=today.weekday(),
+            # BUGFIX: this used to be `today.weekday()`, which stamped whichever day
+            # the seeder happened to run on — the shipped rows all say day_of_week=1
+            # (Tuesday), so a day-aware lookup finds no service on any other day.
+            # These are meant to be a recurring daily timetable; NULL means "runs daily".
+            day_of_week=None,
             scheduled_departure_time=departure_datetime,
             frequency_minutes=None,
             status="active",
@@ -154,7 +158,11 @@ def seed_schedules(db, bus_route, taxi_route, vehicles):
         sched = models.TransitSchedule(
             route_id=taxi_route.id,
             vehicle_id=vehicles[2].id,
-            day_of_week=today.weekday(),
+            # BUGFIX: this used to be `today.weekday()`, which stamped whichever day
+            # the seeder happened to run on — the shipped rows all say day_of_week=1
+            # (Tuesday), so a day-aware lookup finds no service on any other day.
+            # These are meant to be a recurring daily timetable; NULL means "runs daily".
+            day_of_week=None,
             scheduled_departure_time=current_time,
             frequency_minutes=30,
             status="active",
