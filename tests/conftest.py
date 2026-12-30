@@ -59,6 +59,14 @@ def db_session(db_engine):
     db.close()
 
 
+@pytest.fixture
+def feeds_permitted(monkeypatch):
+    """As if NDMA and PWD had given permission: their importers stay tested while switched off."""
+    from backend.ingestion.sources import FEEDS, SOURCES
+    for key in FEEDS.values():
+        monkeypatch.setitem(SOURCES[key], "status", "active")
+
+
 @pytest.fixture(scope="function")
 def client(db_session):
     """

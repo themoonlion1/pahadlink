@@ -1,8 +1,9 @@
 """
 Rules that apply only when the API is reachable from the internet.
 
-Locally nothing here is active. Render sets RENDER=true itself; PAHADLINK_HOSTED=1 turns the
-same rules on anywhere else (and lets the tests exercise them).
+Locally nothing here is active. Render sets RENDER=true itself, and vercel_app.py (the file Vercel
+starts) sets VERCEL=1, so neither depends on somebody remembering a setting. PAHADLINK_HOSTED=1
+turns the same rules on anywhere else, to rehearse them.
 
   PAHADLINK_BETA_CODE      shared code testers type in once; required when hosted
   PAHADLINK_CORS_ORIGINS   comma-separated frontend origins, e.g. https://example.vercel.app
@@ -25,8 +26,13 @@ DATABASE_DOWN = (OperationalError, InterfaceError, PoolTimeout)      # unreachab
 _ORIGIN = re.compile(r"https://[a-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1)(:\d+)?")
 
 
-def hosted():
-    return bool(os.environ.get("RENDER")) or os.environ.get("PAHADLINK_HOSTED") == "1"
+def on_platform(env=os.environ):
+    """Running on Render or Vercel, where local files are temporary."""
+    return bool(env.get("RENDER") or env.get("VERCEL"))
+
+
+def hosted(env=os.environ):
+    return on_platform(env) or env.get("PAHADLINK_HOSTED") == "1"
 
 
 def beta_code():
@@ -60,7 +66,7 @@ def cors_options():
 
 
 async def beta_gate(request, call_next):
-    """Every /api/ call needs the code. /health stays open for Render's health check."""
+    """Every /api/ call needs the code. /health stays open for health checks and touches no data."""
     code = beta_code()
     if (code and request.url.path.startswith("/api/") and request.method != "OPTIONS"
             and not hmac.compare_digest(request.headers.get(CODE_HEADER, "").encode(), code.encode())):
@@ -70,8 +76,11 @@ async def beta_gate(request, call_next):
     except Exception as exc:
         # Answered here, inside the CORS layer. Left to the framework, the reply would have no CORS
         # headers and the browser would report every server fault as "not reachable".
-        logger.exception("request failed: %s %s", request.method, request.url.path)
         down = isinstance(exc, DATABASE_DOWN)
+        if down:        # the driver's text names the server and the database user, so only the kind is logged
+            logger.error("database unavailable: %s %s (%s)", request.method, request.url.path, type(exc).__name__)
+        else:
+            logger.exception("request failed: %s %s", request.method, request.url.path)
         response = JSONResponse({"detail": "The database isn't available right now. Try again shortly." if down
                                  else "Something went wrong on the server."}, status_code=503 if down else 500)
     if request.url.path.startswith("/api/"):

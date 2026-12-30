@@ -1,11 +1,11 @@
 Timestamp,What did you see? (bus / shared taxi / road problem),Where? (stop or landmark),Approx time you saw it,Which direction was it going?,"How serious is it? (1 = minor, 5 = severe)",Any other details?,"Contact (optional, not shared)"
-2026-08-18 07:35:12,Shared taxi (Almora Taxi Union),Almora Bus Stand,07:30,Towards Dwarahat,1,Half full when it left,+91 90000 11111
+2026-08-18 07:35:12,Shared taxi (Almora Taxi Union),Almora Bus Stand,07:30,Towards Dwarahat,1,Half full when it left,sample-contact-1
 2026-08-18 09:05:44,State transport bus,Kosi,09:00,Towards Dwarahat,1,Roadways bus on time roughly,
-2026-08-18 13:20:03,Road blocked,Near Majkhali,13:10,Towards Dwarahat,4,Small landslide malba on road one lane only,ramesh.negi
-2026-08-18 17:40:19,Shared taxi,Kosi,17:30,Towards Almora,1,Going back to Almora looked full,+91 90000 11111
-2026-08-19 06:50:27,No taxi came,Almora Bus Stand,06:45,Towards Dwarahat,3,Waited 40 min the 06:45 did not come,anita
+2026-08-18 13:20:03,Road blocked,Near Majkhali,13:10,Towards Dwarahat,4,Small landslide malba on road one lane only,sample-contact-2
+2026-08-18 17:40:19,Shared taxi,Kosi,17:30,Towards Almora,1,Going back to Almora looked full,sample-contact-1
+2026-08-19 06:50:27,No taxi came,Almora Bus Stand,06:45,Towards Dwarahat,3,Waited 40 min the 06:45 did not come,sample-contact-3
 2026-08-19 08:15:55,Fog,Kosi,08:00,Towards Dwarahat,2,Thick kohra low visibility drivers slow,
-2026-08-19 14:10:38,State transport bus,Dwarahat,14:00,Towards Almora,1,Afternoon bus departed Dwarahat,+91 90000 22222
+2026-08-19 14:10:38,State transport bus,Dwarahat,14:00,Towards Almora,1,Afternoon bus departed Dwarahat,sample-contact-4
 2026-08-20 07:32:41,Shared taxi,Almora Bus Stand,07:30,Towards Dwarahat,1,,
-2026-08-20 11:48:12,Landslide,Near Majkhali,11:30,Towards Dwarahat,5,Road fully closed since morning big boulder,ramesh.negi
+2026-08-20 11:48:12,Landslide,Near Majkhali,11:30,Towards Dwarahat,5,Road fully closed since morning big boulder,sample-contact-2
 2026-08-20 16:05:59,Local taxi,Kosi,15:55,Towards Dwarahat,1,Extra local jeep running because of festival,

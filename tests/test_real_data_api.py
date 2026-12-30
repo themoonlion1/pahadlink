@@ -58,6 +58,7 @@ def test_no_data_is_insufficient_not_low_risk(db_session):
     assert result["confidence"] == 0.2
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_fresh_inputs_give_low_risk_and_stale_weather_withdraws_it(db_session):
     route = add_corridor(db_session)
     add_weather(db_session)
@@ -72,6 +73,7 @@ def test_fresh_inputs_give_low_risk_and_stale_weather_withdraws_it(db_session):
     assert {"weather", "warnings", "closures"} <= set(stale["evidence"]["missing"])
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_segments_differ_and_explain_themselves(db_session):
     route = add_corridor(db_session)
     add_weather(db_session, rain=5.0)
@@ -105,6 +107,7 @@ def test_plains_only_warning_skips_hill_segments(db_session, elevation, applies)
     assert warning_applies(alert, models.RouteSegment(district="Udham Singh Nagar", elevation_m=1500))
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_expired_warning_is_ignored(client, db_session):
     add_corridor(db_session)
     db_session.add(models.OfficialWarning(event="Old", districts=",Almora,", dataset=PILOT, sender="x", severity="Minor",

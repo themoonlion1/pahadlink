@@ -98,6 +98,10 @@ class CoordinatorAgent:
         if hazard.get("status") == "Insufficient data":
             missing = ", ".join(hazard["evidence"]["missing"])
             risk_advice = f"❔ Not enough current data to judge the road (missing or stale: {missing})."
+        elif hazard.get("status") == "Partial check":
+            missing = ", ".join(hazard["evidence"]["missing"])
+            risk_advice = (f"❔ Only part of the risk could be checked (not known: {missing}). "
+                           "Ask locally about closures and warnings before leaving.")
         elif hazard_score >= 70:
             risk_advice = "⚠️ Travel is NOT recommended due to high risk."
         elif hazard_score >= 40:
@@ -138,7 +142,8 @@ class CoordinatorAgent:
 
     # New methods for V1
     def request_help(self, location_lat: float, location_lon: float, problem_type: str,
-                     severity: int, description: str = None, user_id=None):
+                     severity: int, description: str = None, user_id=None,
+                     approximate: bool = False):
         """
         Create a help request using AssistanceAgent.
         """
@@ -149,6 +154,7 @@ class CoordinatorAgent:
             severity=severity,
             description=description,
             user_id=user_id,
+            approximate=approximate,
         )
 
     def get_transit_board(self, origin: str, destination: str, target_time: datetime = None):

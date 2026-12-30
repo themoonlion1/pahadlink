@@ -10,20 +10,33 @@ The same registry drives the app's *Map → Sources* tab (`backend/ingestion/sou
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) via Overpass | District boundaries, places, hospitals, fuel, mechanics, police | ODbL 1.0: attribution, share-alike for a published derived database | reported, unverified |
 | [OSRM demo server](https://github.com/Project-OSRM/osrm-backend/wiki/Demo-server) | Road line, distance, connectivity in each direction | ODbL data; reasonable non-commercial use, max 1 request/second | estimated |
 | [Open-Meteo](https://open-meteo.com/en/terms) | Hourly forecast, recent analysis, 30-day history, elevation | CC BY 4.0; free API is non-commercial, under 10,000 calls/day | forecast (future), estimated (past) |
-| [NDMA SACHET](https://sachet.ndma.gov.in/) | Official warnings, including IMD Dehradun's | Public government feed; **no explicit reuse licence found** | forecast, official |
-| [Uttarakhand PWD closures](https://mis.pwduk.in/pwd/roadClosure) | Closures and reopenings | Public government dashboard; **no explicit reuse licence found** | reported, official |
+
+## Switched off until permission is given
+
+| Source | Used for | Terms |
+|---|---|---|
+| [NDMA SACHET](https://sachet.ndma.gov.in/) | Official warnings, including IMD Dehradun's | Public government feed; **no explicit reuse licence found** |
+| [Uttarakhand PWD closures](https://mis.pwduk.in/pwd/roadClosure) | Closures and reopenings | Public government dashboard; **no explicit reuse licence found** |
+
+The importers are kept and tested, but nothing is fetched, shown, scored or copied to a hosted database,
+including rows imported earlier. The app says these are not connected, links to the official pages, and
+calls an otherwise low score *Partial check*. When the owner agrees in writing, record it here (who, when,
+conditions) and change that source's `status` to `"active"` in `backend/ingestion/sources.py`. Also update the
+notice in `frontend/src/About.jsx` and its Hindi in `frontend/src/i18n.js`.
 
 ## Not connected, and why
 
 | Source | Finding | What to do |
 |---|---|---|
-| IMD's own API | Access conditions could not be confirmed (documentation unreachable). IMD warnings arrive through SACHET instead | Ask IMD for API access |
+| IMD's own API | Access conditions could not be confirmed (documentation unreachable). IMD warnings would arrive through SACHET, once permitted | Ask IMD for API access |
 | UTC bus timetable | Interactive form with no reuse licence. Not scraped | Get a timetable from the depot, use `bus_timetable` |
 | ISRO/NRSC Bhuvan landslides | Terms prohibit copying, bulk download and redistribution | Request the data from NRSC, use `landslides` |
 | NASA COOLR landslides | Feature services returned 404; terms unconfirmed | Try again later, use `landslides` |
 | Shared taxis | No dataset exists | Collect with `taxi_observations` |
 
 ## Before a public launch
+
+Until point 1 is done, those two sources stay switched off.
 
 1. Get written permission from **NDMA** and **Uttarakhand PWD** to republish their data.
 2. Move off the non-commercial services: a paid Open-Meteo plan and your own OSRM server.

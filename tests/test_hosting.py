@@ -38,6 +38,9 @@ def test_hosted_url_uses_installed_driver_and_tls_over_the_internet(scheme):
 
 @pytest.mark.parametrize("env", [
     {"RENDER": "true"},                                          # would be a throwaway SQLite file
+    {"VERCEL": "1"},
+    {"VERCEL": "1", "PAHADLINK_DB_PATH": "x.db"},                # not even a named one
+    {"PAHADLINK_HOSTED": "1"},
     {"DATABASE_URL": SECRET_URL, "PAHADLINK_DB_PATH": "x.db"},
     {"DATABASE_URL": "mysql://user:hunter2secret@h/d"},
     {"DATABASE_URL": "hunter2secret"},
@@ -49,7 +52,7 @@ def test_unsafe_database_settings_stop_the_app_without_leaking_the_password(env)
 
 
 def test_describe_hides_credentials():
-    assert describe(resolve_url({"DATABASE_URL": SECRET_URL})) == "Postgres pahadlink on db.example.com"
+    assert describe(resolve_url({"DATABASE_URL": SECRET_URL})) == "Postgres pahadlink on ***.example.com"
 
 
 def test_demo_generators_refuse_a_hosted_database(monkeypatch):
@@ -266,6 +269,7 @@ def test_value_the_database_rejects_only_fails_its_own_source(db_session, monkey
     assert ingest.run_pipelines(db_session, ["weather", "warnings"], None) == 1 and ran
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_partly_read_warnings_do_not_count_as_known(db_session):
     from backend.agents.hazard.segment_risk import SegmentRiskAssessor
     add_run(db_session, "warnings")
@@ -307,6 +311,7 @@ def test_weather_import_ignores_old_rows_but_still_matches_recent_ones(db_sessio
     assert len(loaded[-1]) < 24 * 6
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_shortened_road_can_drop_a_segment_that_has_links(db_session, monkeypatch):
     """Postgres enforces the link's foreign key; SQLite never did."""
     from backend.ingestion import roads

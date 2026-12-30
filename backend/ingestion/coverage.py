@@ -8,8 +8,8 @@ from sqlalchemy import func
 from backend import models
 from backend.ingestion.common import haversine_km, last_success
 from backend.ingestion.corridors import CORRIDORS, DISTRICTS
-from backend.ingestion.sources import SOURCES
-from backend.provenance import PILOT, age_hours, is_stale, now_ist
+from backend.ingestion.sources import SOURCES, awaiting_permission, connected
+from backend.provenance import PILOT, age_hours, is_stale, now_ist, permitted
 
 REPORT = Path(__file__).resolve().parents[2] / "docs" / "coverage_report.md"
 MIN_TRIPS, MIN_WAITS = 30, 30        # rough floor for per-corridor transit estimates
@@ -18,10 +18,12 @@ STALE_KIND = {"weather": "weather", "warnings": "warnings", "closures": "closure
 
 
 def _pilot(db, model):
-    return db.query(model).filter(model.dataset == PILOT)
+    return db.query(model).filter(model.dataset == PILOT, permitted(model))
 
 
 def _feed(db, pipeline):
+    if not connected(pipeline):
+        return "not connected"
     run = last_success(db, pipeline)
     if run is None:
         return "missing"
@@ -114,6 +116,9 @@ def source_status(db):
     out = []
     for key, info in SOURCES.items():
         runs = {}
+        if key in awaiting_permission():     # an old import must not read as "checked"
+            out.append({"key": key, **info, "last_runs": runs})
+            continue
         for run in db.query(models.ImportRun).filter(models.ImportRun.source == key).order_by(
                 models.ImportRun.started_at):
             runs[run.pipeline] = {

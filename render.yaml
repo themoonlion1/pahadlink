@@ -1,5 +1,5 @@
 # Render Blueprint for the controlled beta: API, Postgres and the scheduled refresh.
-# Steps, costs and checks: docs/DEPLOYMENT.md. Contains no secrets; Render asks for them.
+# Steps, costs and checks: docs/DEPLOYMENT_RENDER.md. Contains no secrets; Render asks for them.
 
 databases:
   - name: pahadlink-beta-db
@@ -38,7 +38,7 @@ services:
     runtime: python
     region: singapore
     plan: 0.5c-512mb
-    # UTC. Warnings go stale after 3 hours. Until the data is copied (docs/DEPLOYMENT.md, step 3)
+    # UTC. Warnings go stale after 3 hours. Until the data is copied (docs/DEPLOYMENT_RENDER.md, step 3)
     # each run stops with "No corridors imported yet", writes nothing and shows as failed.
     schedule: "15 */2 * * *"
     buildCommand: pip install -r requirements-backend.txt

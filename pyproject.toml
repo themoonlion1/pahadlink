@@ -1,0 +1,17 @@
+# Read by Vercel when it builds the API. Local work uses requirements.txt instead.
+[project]
+name = "pahadlink-api"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+# The same list as requirements-backend.txt, which Render uses. A test compares them.
+dependencies = [
+    "fastapi==0.141.1",
+    "uvicorn[standard]==0.52.2",
+    "SQLAlchemy==2.0.52",
+    "psycopg[binary]==3.3.11",
+    "requests==2.34.2",
+    "numpy==2.5.2",
+]
+
+[tool.vercel]
+entrypoint = "vercel_app:app"

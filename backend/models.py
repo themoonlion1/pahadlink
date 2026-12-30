@@ -155,7 +155,7 @@ class HelpRequest(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=True)
-    location_lat = Column(Float, nullable=True)
+    location_lat = Column(Float, nullable=True)     # rounded to about 1 km; NULL = position unknown
     location_lon = Column(Float, nullable=True)
     problem_type = Column(String)
     severity = Column(Integer)
@@ -167,6 +167,16 @@ class HelpRequest(Base):
     connectivity_state = Column(String, nullable=True)
     is_synced = Column(Boolean, default=True)
     synced_at = Column(DateTime, nullable=True)
+
+class BetaFeedback(Base):
+    """What testers type into the feedback form. Never copied, published or used for scoring."""
+    __tablename__ = "beta_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime)                  # IST
+    rating = Column(String, nullable=True)         # useful, partly, not_useful
+    screen = Column(String, nullable=True)
+    message = Column(Text)
 
 class ConnectivityEvent(Base):
     __tablename__ = "connectivity_events"

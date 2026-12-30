@@ -1,0 +1,3 @@
+# Read by Vercel only. The full local list (dashboard, model training) must not be installed there:
+# pyproject.toml has the short one.
+/requirements.txt

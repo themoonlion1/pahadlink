@@ -184,6 +184,7 @@ def test_cap_alert_is_matched_by_district_code_and_converted_to_ist():
 
 
 @pytest.mark.parametrize("listing", [[], [{"identifier": 1, "alert_source": "IMD"}]])
+@pytest.mark.usefixtures("feeds_permitted")
 def test_unreadable_warning_feed_is_a_failure_not_an_all_clear(db_session, monkeypatch, listing):
     """No alerts at all, or none that parse: existing warnings must stay in force."""
     monkeypatch.setattr(warnings_feed, "http", lambda m, url, params=None, **k:
@@ -197,6 +198,7 @@ def test_unreadable_warning_feed_is_a_failure_not_an_all_clear(db_session, monke
     assert db_session.query(models.ImportRun).one().status == "failed"
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_one_unreadable_alert_makes_the_run_partial_not_silent(db_session, monkeypatch):
     listing = [{"identifier": 1, "alert_source": "Uttarakhand SDMA"}, {"identifier": 2, "alert_source": "IMD"},
                {"identifier": 3, "alert_source": "Punjab SDMA"}]
@@ -224,6 +226,7 @@ def test_pwd_layout_change_is_an_error_not_garbage():
         closures.parse_dashboard(PWD_HTML.replace("<th>District</th>", "<th>Zone</th>"))
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_reopened_road_updates_the_same_record(db_session, monkeypatch):
     page = {"html": PWD_HTML}
     monkeypatch.setattr(closures, "http", lambda *a, **k: Reply(text=page["html"]))
@@ -251,6 +254,7 @@ def _closure(db, name, road_type="SH", district="Almora", **over):
     ("Almora Dwarahat state highway", "SH", "Nainital", set()),
     ("Almora Dwarahat village road", "VR", "Almora", set()),
 ])
+@pytest.mark.usefixtures("feeds_permitted")
 def test_closure_matching_rules(db_session, name, road_type, district, segments):
     add_corridor(db_session)
     _closure(db_session, name, road_type, district)
@@ -261,6 +265,7 @@ def test_closure_matching_rules(db_session, name, road_type, district, segments)
     assert sorted(found) == sorted(segments)
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_parallel_road_sharing_only_its_ends_is_not_linked(db_session):
     """Seen in real data: a district road Kosi - Bagwali - Binta is not the Someshwar highway."""
     add_corridor(db_session)
@@ -272,6 +277,7 @@ def test_parallel_road_sharing_only_its_ends_is_not_linked(db_session):
     assert db_session.query(models.SegmentLink).count() == 0
 
 
+@pytest.mark.usefixtures("feeds_permitted")
 def test_closure_with_coordinates_links_only_the_nearest_segment(db_session):
     add_corridor(db_session)
     _closure(db_session, "Unnamed", "VR", latitude=29.62, longitude=79.601)

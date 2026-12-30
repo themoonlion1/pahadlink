@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 
 from backend import models
-from backend.ingestion.common import SourceError, Upserter, http, import_run
+from backend.ingestion.common import SourceError, Upserter, http, import_run, require_permission
 from backend.ingestion.corridors import DISTRICTS
 from backend.provenance import FORECAST, IST, OFFICIAL, now_ist
 
@@ -53,6 +53,7 @@ def parse_alert(xml_text):
 
 
 def import_warnings(db):
+    require_permission("warnings", "ndma_sachet")
     with import_run(db, "warnings", "ndma_sachet", LIST_URL) as run:
         listing = http("GET", LIST_URL).json()
         if not isinstance(listing, list):

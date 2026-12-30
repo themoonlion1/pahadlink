@@ -2,13 +2,17 @@
 import json
 import math
 import os
+import re
 import time
 import unicodedata
 from contextlib import contextmanager
 
 import requests
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend import models
+from backend.ingestion.sources import SOURCES, connected
 from backend.provenance import PILOT, now_ist
 
 # Deliberately generic. Set INGEST_USER_AGENT to something that identifies your deployment
@@ -18,6 +22,22 @@ USER_AGENT = os.environ.get("INGEST_USER_AGENT", "osm-ingest-script/1.0")
 
 class SourceError(RuntimeError):
     """The source could not be read or did not look as expected. Existing rows are kept."""
+
+
+def safe_error(exc):
+    """
+    An error as text that can go in a log or the import history. Database errors quote rows, server
+    names and users, so only their kind is given.
+    """
+    if isinstance(exc, SQLAlchemyError):
+        return f"database error ({type(exc).__name__})"
+    return re.sub(r"\bpostgres\w*(\+\w+)?://\S+", "[database address removed]", f"{type(exc).__name__}: {exc}")[:1000]
+
+
+def require_permission(feed, source):
+    if not connected(feed):
+        raise SourceError(f"{SOURCES[source]['name']} is switched off until its owner permits reuse. "
+                          "See docs/data_sources.md")
 
 
 def http(method, url, *, timeout=60, attempts=3, **kwargs):
@@ -135,6 +155,12 @@ def import_run(db, pipeline, source, source_ref=None):
     Record an importer execution. All data changes commit together at the end; on any
     error they roll back, the run is stored as 'failed', and previous data stays usable.
     """
+    if db.get_bind().dialect.name == "postgresql":
+        # Two imports at once (a scheduled and a manual one) could each rebuild the same derived rows.
+        # Held until this transaction ends, so it also works through a connection pooler.
+        if not db.execute(text("SELECT pg_try_advisory_xact_lock(7242301)")).scalar():
+            db.rollback()
+            raise SourceError("Another import is running. Try again in a few minutes")
     started = now_ist()
     run = models.ImportRun(pipeline=pipeline, source=source, source_ref=source_ref,
                            started_at=started, status="success", fetched=0, inserted=0,
@@ -148,7 +174,7 @@ def import_run(db, pipeline, source, source_ref=None):
         db.rollback()
         db.add(models.ImportRun(pipeline=pipeline, source=source, source_ref=source_ref,
                                 started_at=started, finished_at=now_ist(), status="failed",
-                                message=f"{type(exc).__name__}: {exc}"[:1000]))
+                                message=safe_error(exc)))
         db.commit()
         raise
 

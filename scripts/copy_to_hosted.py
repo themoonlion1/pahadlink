@@ -8,6 +8,7 @@ How to set DATABASE_URL safely: docs/DEPLOYMENT.md, step 3.
 
 * The SQLite file is opened read-only and is never changed.
 * Only rows with dataset = 'pilot' are copied, and never rows labelled synthetic or simulated.
+* Rows from sources waiting for reuse permission (NDMA, PWD) are not copied either.
 * A row whose parent is not copied is skipped, so nothing points at missing or demo data. Only
   the links in OPTIONAL_LINKS are cleared instead, because those rows still make sense alone.
 * Tables without a dataset label are not copied unless listed in UNLABELLED. Help requests,
@@ -30,6 +31,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from backend import models  # noqa: F401  (registers every table)
 from backend.database import BASE_DIR, Base, describe, engine as target_engine
+from backend.ingestion.sources import awaiting_permission
 from backend.migrate_real_data import migrate, missing_schema
 from backend.provenance import PILOT, SIMULATED, SYNTHETIC
 from scripts.ingest import PIPELINES        # these only ever write pilot data
@@ -79,7 +81,7 @@ def open_source(path):
         raise SystemExit(f"No database at {path}")
     source = create_engine(f"sqlite:///file:{quote(path.as_posix(), safe='/:')}?mode=ro&uri=true")
     if any(missing_schema(source)):
-        raise SystemExit("The local database has not been migrated. Run: python -m scripts.ingest setup")
+        raise SystemExit("The local database has not been migrated. Run: python -m backend.migrate_real_data")
     return source
 
 
@@ -95,6 +97,8 @@ def prepare(table, row, kept):
     """(row to insert or None, reason it was skipped or None, how many optional links were cleared)."""
     if row.get("data_class") in (SYNTHETIC, SIMULATED):
         return None, "labelled synthetic or simulated", 0
+    if row.get("source") in awaiting_permission():
+        return None, "source is waiting for reuse permission", 0
     if table.name == "community_reports" and row["source"] == "app_user":
         return None, "typed into the app on this computer", 0
     if table.name == "import_runs":

@@ -3,7 +3,7 @@
 Real-data imports. Run from the repository root:
 
     python -m scripts.ingest setup                 first run: migrate, then every automatic source
-    python -m scripts.ingest refresh               weather + warnings + closures (schedule this)
+    python -m scripts.ingest refresh               every connected feed that changes daily (weather for now)
     python -m scripts.ingest <pipeline>            districts | places | roads | providers | weather |
                                                    weather_history | warnings | closures | matching
     python -m scripts.ingest roads --corridor almora-dwarahat
@@ -15,6 +15,8 @@ Real-data imports. Run from the repository root:
     python -m scripts.ingest coverage              rewrite docs/coverage_report.md
 
 Every command is safe to repeat. Exit code: 0 ok, 1 something failed or was rejected.
+NDMA warnings and PWD closures are switched off until their owners permit reuse: see
+backend/ingestion/sources.py. Nothing printed here contains a database address or password.
 """
 import argparse
 import sys
@@ -25,9 +27,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from backend.database import SessionLocal, describe, engine
 from backend.hosting import DATABASE_DOWN
 from backend.ingestion import closures, matching, osm, roads, warnings_feed, weather
-from backend.ingestion.common import SourceError
+from backend.ingestion.common import SourceError, safe_error
 from backend.ingestion.corridors import DISTRICTS
 from backend.ingestion.csv_import import KINDS, import_csv, visit_list, write_templates
+from backend.ingestion.sources import FEEDS, SOURCES, connected
 from backend.migrate_real_data import migrate, missing_schema
 from backend.models import Route
 
@@ -45,6 +48,19 @@ PIPELINES = {
 SETUP = ["districts", "places", "roads", "providers", "weather", "weather_history", "warnings",
          "closures", "matching"]
 REFRESH = ["weather", "warnings", "closures", "matching"]
+
+
+def wanted(command):
+    """The pipelines of a combined command, without feeds that are switched off."""
+    names = {"setup": SETUP, "refresh": REFRESH}[command]
+    for name in names:
+        if not connected(name):
+            print(f"  {name:<27}OFF      waiting for permission to reuse: {SOURCES[FEEDS[name]]['name']}")
+    if command == "refresh" and not connected("closures"):
+        names = [n for n in names if n != "matching"]      # only new closures change what it derives
+    return [n for n in names if connected(n)]
+
+
 RELINK = {"roads", "places", "closures"}     # these change what matching derives
 
 
@@ -70,7 +86,7 @@ def run_pipelines(db, names, args):
             # e.g. a field missing from the reply, or a value the database rejects. import_run has
             # already rolled back and recorded it.
             failed.append(name)
-            print(f"  {name:<27}FAILED   unexpected data ({type(exc).__name__}: {exc})\n      Existing data was kept.")
+            print(f"  {name:<27}FAILED   unexpected data: {safe_error(exc)}\n      Existing data was kept.")
     return 1 if failed else 0
 
 
@@ -125,7 +141,7 @@ def run(argv=None):
         print(f"Migration: backup {result['backup'] or 'not needed'}, {len(result['tables'])} new tables, "
               f"{result['columns']} new columns, {result['labelled']} legacy rows labelled")
     elif any(missing_schema(engine)):
-        print("The database has not been migrated. Run: python -m scripts.ingest setup")
+        print("The database has not been migrated. Run: python -m backend.migrate_real_data")
         return 1
 
     db = SessionLocal()
@@ -152,7 +168,7 @@ def run(argv=None):
             print("No corridors imported yet, so nothing was refreshed or written. On a new hosted database "
                   "this is expected until the local data is copied: python -m scripts.copy_to_hosted")
             return 1
-        names = {"setup": SETUP, "refresh": REFRESH}.get(args.command, [args.command])
+        names = wanted(args.command) if args.command in ("setup", "refresh") else [args.command]
         if args.command in RELINK:
             names = names + ["matching"]
         return run_pipelines(db, names, args)

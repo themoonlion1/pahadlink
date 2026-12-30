@@ -1,1 +1,31 @@
 @import "tailwindcss";
+
+/* On a phone the app fills the screen. dvh follows the browser's address bar as it hides. */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: white;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* On a computer it sits in a phone-shaped frame. The height test keeps the frame off phones held sideways. */
+@media (min-width: 640px) and (min-height: 640px) {
+  .app-page {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #f1f5f9;
+  }
+  .app-shell {
+    max-width: 390px;
+    height: min(820px, calc(100vh - 64px));
+    border-radius: 44px;
+    box-shadow: 0 30px 60px -20px rgb(15 23 42 / 0.35), 0 0 0 10px #0f172a;
+  }
+}

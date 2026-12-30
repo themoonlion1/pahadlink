@@ -6,8 +6,10 @@ was trained on synthetic labels, so it is never applied to real roads. Each fact
 points up to a cap and carries its evidence. The weights are judgement calls that have NOT
 been validated against outcomes; they exist to rank segments and to show their reasons.
 
-A factor with no usable data is listed under ``missing`` and adds nothing. A low score with
-missing inputs is therefore reported as "Insufficient data", never as safe.
+A factor with no usable data is listed under ``missing`` and adds nothing. "Low" is therefore only
+said when weather, warnings and closures were all checked. Without fresh weather a low score is
+"Insufficient data"; without warnings or closures it is "Partial check". Evidence of danger still
+counts: a road can be Moderate or High with inputs missing.
 """
 import json
 import re
@@ -16,6 +18,7 @@ from datetime import timedelta
 
 from backend import models
 from backend.ingestion.common import last_success
+from backend.ingestion.sources import connected
 from backend.provenance import FORECAST, IST, age_hours, is_stale, now_ist, visible
 
 CAPS = {"terrain": 30, "weather": 40, "warning": 25, "closure_history": 10,
@@ -31,6 +34,14 @@ DISCLAIMER = "Rule-based estimate with unvalidated weights. Not a safety guarant
 
 def level_of(score):
     return "High" if score >= 70 else "Moderate" if score >= 40 else "Low"
+
+
+def honest_level(level, missing):
+    if level != "Low":
+        return level
+    if "weather" in missing:
+        return "Insufficient data"
+    return "Partial check" if {"warnings", "closures"} & set(missing) else level
 
 
 def _factor(name, points, text, data_class, **extra):
@@ -56,7 +67,7 @@ class SegmentRiskAssessor:
         state = {}
         for name, pipeline in (("warnings", "warnings"), ("closures", "closures")):
             run = last_success(self.db, pipeline)
-            state[name] = (run is not None and run.status == "success"
+            state[name] = (connected(name) and run is not None and run.status == "success"
                            and not is_stale(name, run.finished_at, self.now))
         state["landslides"] = self.db.query(models.LandslideEvent.id).filter(
             visible(models.LandslideEvent)).first() is not None
@@ -208,9 +219,7 @@ class SegmentRiskAssessor:
                 f["points"] = 0
         factors.sort(key=lambda f: -f["points"])
         score = min(100, sum(f["points"] for f in factors))
-        level = level_of(score)
-        if level == "Low" and "weather" in missing:
-            level = "Insufficient data"
+        level = honest_level(level_of(score), missing)
         return {
             "segment_index": seg.segment_index, "segment_id": seg.id,
             "start_km": seg.start_km, "distance_km": seg.distance_km,
@@ -229,10 +238,8 @@ def summarise(route, results, feeds, warnings, weather, now):
     missing = sorted({m for r in results for m in r["missing"]})
     available = [i for i in INPUTS if i not in missing]
     score = worst["risk_score"]
-    level = worst["risk_level"]
-    if level == "Low" and "weather" in missing:
-        level = "Insufficient data"
-    status = level if level == "Insufficient data" else f"{level} Risk"
+    level = honest_level(level_of(score), missing)
+    status = level if level in ("Insufficient data", "Partial check") else f"{level} Risk"
     by_factor = {f["factor"]: f["points"] for f in reversed(worst["factors"])}
     reasons = [f["evidence"] for f in worst["factors"] if f["points"] > 0][:4]
     rows = [w["row"] for w in weather.values()]

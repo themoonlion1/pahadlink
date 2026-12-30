@@ -81,7 +81,7 @@ browser never makes a cross-origin request and CORS cannot silently break it. Se
    `python -m scripts.ingest setup` if nothing is listed.
 3. "No verified timetable or field observation has been collected" is correct, not a fault: no
    authorised timetable has been imported yet. See the [collection guide](data/templates/README.md).
-4. Weather or warnings marked *stale*? Run `python -m scripts.ingest refresh`, and schedule it.
+4. Weather marked *stale*? Run `python -m scripts.ingest refresh`, and schedule it.
 
 ## Real data (Windows PowerShell)
 
@@ -91,7 +91,8 @@ Run from the project folder. Every command is safe to repeat.
 # First run: backs up the database, migrates it, then imports every automatic source
 .\venv\Scripts\python.exe -m scripts.ingest setup
 
-# Weather, warnings and closures
+# Weather. Official warnings and closures are switched off until their owners permit reuse:
+# see docs\data_sources.md
 .\venv\Scripts\python.exe -m scripts.ingest refresh
 
 # One source, or one corridor
@@ -107,7 +108,7 @@ Run from the project folder. Every command is safe to repeat.
 .\venv\Scripts\python.exe -m scripts.ingest csv bus_observations data\field\my_file.csv
 ```
 
-Warnings go stale after 3 hours, so refresh every 2 hours while the app is in use:
+Weather goes stale after 6 hours, so refresh regularly while the app is in use:
 
 ```powershell
 $action  = New-ScheduledTaskAction -Execute "$PWD\venv\Scripts\python.exe" -Argument "-m scripts.ingest refresh" -WorkingDirectory "$PWD"
@@ -124,7 +125,8 @@ To restore a backup, stop the backend and copy a file from `backend\backups\` ov
 
 ## Hosted beta
 
-Vercel (frontend) and Render (API, Postgres, scheduled refresh): see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+Free: Vercel (frontend and API) and Neon (Postgres). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+Paid fallback on Render: [`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md).
 It is a **controlled beta for invited testers, not an emergency service** and not production-ready.
 Local use is unchanged and still runs on `backend/pahadlink.db`.
 
@@ -217,7 +219,7 @@ PL-V1/
 ├── data/
 │   ├── templates/                 # field-collection CSV templates and guide
 │   ├── real_timetable_almora_dwarahat.csv       # digitised operator timetable
-│   ├── community_reports_almora_dwarahat.csv    # sample community sightings export
+│   ├── community_reports_almora_dwarahat.csv    # synthetic sample reports, invented contacts
 │   └── README_real_data.md                      # provenance + honesty notes
 ├── tests/
 ├── dashboard/
@@ -228,6 +230,7 @@ PL-V1/
 │   └── .env.example
 ├── scripts/
 │   ├── copy_to_hosted.py          # local pilot data -> hosted Postgres
+│   ├── hosted.ps1                 # copy, migrate or refresh the hosted database safely
 │   ├── ingest.py                  # all real-data commands
 │   ├── demo.py
 │   ├── repair_demo_db.py          # fix demo-DB data problems; optional simulated weather
@@ -235,7 +238,8 @@ PL-V1/
 │   ├── import_community_reports.py
 │   ├── verify_phase1.py           # Phase 1 done-criteria check
 │   └── apply_phase1_sqlite.py     # stdlib-only mirror (no SQLAlchemy needed)
-├── render.yaml                    # Render: API, Postgres, scheduled refresh
+├── vercel_app.py, vercel.json, pyproject.toml   # the API on Vercel
+├── render.yaml                    # paid fallback: API, Postgres, scheduled refresh
 ├── requirements-backend.txt       # pinned, for the hosted API only
 ├── requirements.txt
 └── README.md
@@ -243,8 +247,8 @@ PL-V1/
 
 ## Data Disclaimer
 
-- **No corridor and no district is fully covered yet.** Five corridors have real roads, weather,
-  warnings, closures and mapped providers. None has a bus timetable, bus or taxi observations, or
+- **No corridor and no district is fully covered yet.** Five corridors have real roads, weather
+  and mapped providers. Official warnings and closures are switched off until reuse is permitted. None has a bus timetable, bus or taxi observations, or
   landslide history. See the [coverage report](docs/coverage_report.md).
 - PahadLink **does not contact** hospitals, police or providers. In an emergency call 112 or 108.
 - Weather is model output, provider listings are not checked by us, and the hazard weights are not

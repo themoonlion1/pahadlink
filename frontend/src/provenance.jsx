@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { formatAge, levelColour } from "./format.js";
+import { formatAge, levelColour, missingText } from "./format.js";
 
 // How the app words uncertainty. Everything here answers one of two questions about a value
 // on screen: what kind of statement is it, and is it still current?
@@ -19,7 +19,7 @@ export function DataChip({ dataClass, ageHours, stale }) {
   const meta = DATA_CLASS[dataClass] || { text: "unlabelled", tone: "bg-slate-100 text-slate-600" };
   const age = formatAge(ageHours);
   return (
-    <span className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${stale ? "bg-red-50 text-red-700" : meta.tone}`}>
+    <span className={`inline-flex items-center gap-1 text-xs font-bold px-1.5 py-0.5 rounded ${stale ? "bg-red-50 text-red-700" : meta.tone}`}>
       {stale ? `stale ${meta.text}` : meta.text}
       {age && <span className="font-normal">· {age}</span>}
     </span>
@@ -34,7 +34,7 @@ export function DemoBanner({ apiGet }) {
   }, [apiGet]);
   if (mode !== "demo") return null;
   return (
-    <div className="bg-amber-400 text-amber-950 text-[11px] font-bold text-center px-3 py-1.5 shrink-0">
+    <div className="bg-amber-400 text-amber-950 text-xs font-bold text-center px-3 py-1.5 shrink-0">
       DEMO DATA — invented for demonstration. Do not travel on it.
     </div>
   );
@@ -89,29 +89,29 @@ export function SegmentList({ risk }) {
   if (segments.length === 0) return <p className="text-xs text-slate-500">No segment data for this road.</p>;
   return (
     <div>
-      <p className="text-[11px] text-slate-500 mb-2.5">{risk.evidence?.disclaimer} Tap a segment for its reasons.</p>
+      <p className="text-xs text-slate-500 mb-2.5">{risk.evidence?.disclaimer} Tap a segment for its reasons.</p>
       <div className="flex flex-col gap-1.5">
         {segments.map((s) => (
           <button key={s.segment_index} onClick={() => setOpen(open === s.segment_index ? null : s.segment_index)}
             aria-expanded={open === s.segment_index}
-            className="text-left bg-white rounded-lg border border-slate-100 border-l-4 px-3 py-2" style={{ borderLeftColor: levelColour(s.risk_level) }}>
+            className="text-left min-h-11 bg-white rounded-lg border border-slate-100 border-l-4 px-3 py-2" style={{ borderLeftColor: levelColour(s.risk_level) }}>
             <span className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-900">
                 km {Math.round(s.start_km)}–{Math.round(s.start_km + s.distance_km)}
                 <span className="font-normal text-slate-500">{s.road_ref ? ` · ${s.road_ref}` : ""} · {s.district || "district unknown"}</span>
               </span>
-              <span className="text-[11px] font-bold whitespace-nowrap" style={{ color: levelColour(s.risk_level) }}>{s.risk_level}{LEVELS.includes(s.risk_level) ? ` · ${s.risk_score}` : ""}</span>
+              <span className="text-xs font-bold whitespace-nowrap" style={{ color: levelColour(s.risk_level) }}>{s.risk_level}{LEVELS.includes(s.risk_level) ? ` · ${s.risk_score}` : ""}</span>
             </span>
             {open === s.segment_index && (
               <span className="block mt-2">
                 {s.factors.map((f, i) => (
-                  <span key={i} className="flex gap-2 text-[11px] text-slate-600 py-0.5">
+                  <span key={i} className="flex gap-2 text-xs text-slate-600 py-0.5">
                     <span className="w-7 shrink-0 font-bold text-slate-900">{f.counted ? `+${f.points}` : "–"}</span>
-                    <span>{f.evidence} <DataChip dataClass={f.data_class} />{!f.counted && <span className="text-slate-400"> not added: a similar factor already counts</span>}</span>
+                    <span>{f.evidence} <DataChip dataClass={f.data_class} />{!f.counted && <span className="text-slate-500"> not added: a similar factor already counts</span>}</span>
                   </span>
                 ))}
                 {s.missing.length > 0 && (
-                  <span className="block text-[11px] text-amber-700 mt-1">Not known: {s.missing.join(", ")}.</span>
+                  <span className="block text-xs text-amber-700 mt-1">Not known: {missingText(s.missing)}.</span>
                 )}
               </span>
             )}
@@ -122,7 +122,8 @@ export function SegmentList({ risk }) {
   );
 }
 
-const STATUS_TEXT = { active: "connected", manual: "collected by hand", unavailable: "not available" };
+const STATUS_TEXT = { active: "connected", manual: "collected by hand", unavailable: "not available",
+  awaiting_permission: "not connected: waiting for the owner's permission" };
 
 export function SourceList({ apiGet }) {
   const [sources, setSources] = useState(null);
@@ -141,13 +142,15 @@ export function SourceList({ apiGet }) {
         return (
           <div key={s.key} className="border border-slate-100 rounded-xl p-3">
             <p className="text-xs font-bold text-slate-900">{s.name}</p>
-            <p className="text-[11px] text-slate-600">{s.provides}</p>
-            <p className={`text-[11px] mt-1 ${failed ? "text-red-600" : "text-slate-500"}`}>
+            <p className="text-xs text-slate-600">{s.provides}</p>
+            <p className={`text-xs mt-1 ${failed ? "text-red-600" : "text-slate-500"}`}>
               {STATUS_TEXT[s.status]}
               {newest != null && ` · last read ${formatAge(newest).replace(" old", " ago")}`}
               {failed && " · last attempt failed"}
             </p>
-            <p className="text-[10px] text-slate-500 mt-1">{s.attribution}</p>
+            {s.status === "awaiting_permission"
+              ? <a href={s.url} target="_blank" rel="noreferrer" className="inline-block py-2 text-xs font-bold text-sky-700 underline">Open the official page</a>
+              : <p className="text-xs text-slate-500 mt-1">{s.attribution}</p>}
           </div>
         );
       })}

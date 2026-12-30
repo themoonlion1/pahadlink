@@ -11,7 +11,7 @@ from datetime import datetime
 from html.parser import HTMLParser
 
 from backend import models
-from backend.ingestion.common import SourceError, Upserter, http, import_run
+from backend.ingestion.common import SourceError, Upserter, http, import_run, require_permission
 from backend.ingestion.corridors import DISTRICTS
 from backend.provenance import OFFICIAL, REPORTED
 
@@ -96,6 +96,7 @@ def parse_dashboard(html):
 
 
 def import_closures(db):
+    require_permission("closures", "pwd_uk")
     with import_run(db, "closures", "pwd_uk", URL) as run:
         records, run.fetched, run.rejected = parse_dashboard(http("GET", URL, timeout=90).text)
         put = Upserter(db, run)

@@ -1,18 +1,21 @@
 import logging
+from time import perf_counter
 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi import FastAPI, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from typing import Annotated, Optional, Dict
+from typing import Annotated, Literal, Optional, Dict
 from datetime import datetime
 
-from backend.database import SessionLocal
+from backend.database import SessionLocal, provider
 from backend import models
 from backend.hosting import beta_gate, check_configuration, cors_options, hosted, simulation_only
 from backend.agents.coordinator import CoordinatorAgent
 from backend.agents.emergency import EmergencyAgent
+from backend.ingestion.sources import FEEDS, SOURCES, connected
 from backend.provenance import (
     IST, PILOT, REPORTED, UNVERIFIED, age_hours, data_mode, is_stale, now_ist,
     provenance_dict, visible)
@@ -56,6 +59,8 @@ class EmergencyRespondRequest(BaseModel):
 class HelpRequest(BaseModel):
     location_lat: float = Field(ge=-90, le=90)
     location_lon: float = Field(ge=-180, le=180)
+    # True when the phone gave no position and the app sent a placeholder town instead.
+    location_approximate: bool = False
     problem_type: str = Field(max_length=50)
     severity: int = Field(ge=1, le=5)
     description: Optional[str] = Field(None, max_length=1000)
@@ -76,6 +81,11 @@ class CommunityReportRequest(BaseModel):
     origin: Optional[str] = None
     destination: Optional[str] = None
     user_id: Optional[Id] = None
+
+class FeedbackRequest(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    rating: Optional[Literal["useful", "partly", "not_useful"]] = None
+    screen: Optional[str] = Field(None, max_length=30)
 
 # ========== Dependency ==========
 def get_db():
@@ -100,6 +110,14 @@ def parse_time(value):
 @app.get("/health")
 def health_check():
     return {"status": "ok", "message": "PahadLink backend is running"}
+
+@app.get("/api/health/database")
+def database_health(db=Depends(get_db)):
+    """Which database this server really uses. Needs the access code; names no host or user."""
+    started = perf_counter()
+    db.execute(text("SELECT 1"))
+    return {"status": "ok", "engine": db.get_bind().dialect.name, "provider": provider(), "hosted": hosted(),
+            "mode": data_mode(), "response_ms": round((perf_counter() - started) * 1000)}
 
 # ========== Route Listing ==========
 @app.get("/api/routes")
@@ -303,9 +321,13 @@ def get_coverage(db=Depends(get_db)):
 def _feed_meta(db, pipeline):
     """An empty list from a feed that has not been read lately does not mean 'all clear'."""
     from backend.ingestion.common import last_success
+    official = {"official_url": SOURCES[FEEDS[pipeline]]["url"]}
+    if not connected(pipeline):
+        return {"connected": False, "last_checked": None, "age_hours": None, "stale": True,
+                "incomplete": True, **official}
     run = last_success(db, pipeline)
     checked = run.finished_at if run else None
-    return {"last_checked": checked.isoformat() if checked else None,
+    return {"connected": True, **official, "last_checked": checked.isoformat() if checked else None,
             "age_hours": age_hours(checked), "stale": is_stale(pipeline, checked),
             "incomplete": bool(run and run.status == "partial")}      # some of it could not be read
 
@@ -423,7 +445,9 @@ def create_community_report(request: CommunityReportRequest, db=Depends(get_db))
     return {"success": True, "report_id": report.id}
 
 # ========== Emergency Detection ==========
-@app.post("/api/emergency/detect")
+# Off when hosted: no phone sensor feeds these yet, event numbers are guessable, and a stranger
+# could confirm or cancel someone else's test.
+@app.post("/api/emergency/detect", dependencies=[Depends(simulation_only)])
 def emergency_detect(request: EmergencyRequest, db=Depends(get_db)):
     agent = EmergencyAgent(db)
     result = agent.detect_crash(
@@ -434,7 +458,7 @@ def emergency_detect(request: EmergencyRequest, db=Depends(get_db)):
     return result
 
 # ========== Emergency Respond ==========
-@app.post("/api/emergency/respond")
+@app.post("/api/emergency/respond", dependencies=[Depends(simulation_only)])
 def emergency_respond(request: EmergencyRespondRequest, db=Depends(get_db)):
     agent = EmergencyAgent(db)
     result = agent.respond_to_event(request.event_id, request.action)
@@ -518,8 +542,17 @@ def create_help_request(request: HelpRequest, db=Depends(get_db)):
         severity=request.severity,
         description=request.description,
         user_id=request.user_id,
+        approximate=request.location_approximate,
     )
     return result
+
+# ========== Beta feedback ==========
+@app.post("/api/feedback")
+def create_feedback(request: FeedbackRequest, db=Depends(get_db)):
+    db.add(models.BetaFeedback(message=request.message, rating=request.rating, screen=request.screen,
+                               created_at=now_ist()))
+    db.commit()
+    return {"success": True}
 
 # ========== Connectivity ==========
 @app.get("/api/connectivity/status")

@@ -1,7 +1,8 @@
 # PahadLink — React frontend
 
 The mobile-shaped app for GO / KNOW / HELP. React 19 + Vite + Tailwind CSS v4, all screens
-in `src/App.jsx`.
+in `src/App.jsx`. Next to it: `api.js` (requests, retries), `location.js` (GPS), `i18n.js` (Hindi),
+`About.jsx` (beta notice, feedback) and `ui.jsx` (shared buttons).
 
 ## Running it
 

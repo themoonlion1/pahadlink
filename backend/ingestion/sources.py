@@ -5,6 +5,10 @@ Registry of every external source: what we may do with it, and what we actually 
     active      - an automated importer exists and the terms allow this use
     manual      - no reusable feed; collected through a CSV template
     unavailable - checked, and either not reusable or not reachable
+    awaiting_permission - an importer exists but is switched OFF until the owner gives written
+                  permission to reuse the data. Nothing is fetched, copied to a hosted database or
+                  shown, including rows imported earlier. To connect one, get the permission, note it
+                  in docs/data_sources.md and change the status to "active". Nothing else is needed.
 Terms were checked on 2026-12-30. Re-check them before any public or commercial launch.
 """
 
@@ -43,9 +47,9 @@ SOURCES = {
         "url": "https://sachet.ndma.gov.in/",
         "licence": "Public government alert feed; no explicit reuse licence found",
         "attribution": "Warnings: NDMA SACHET / issuing agency",
-        "status": "active",
+        "status": "awaiting_permission",
         "note": "Used instead of IMD's own API, whose access conditions could not be confirmed. "
-                "Confirm reuse terms with NDMA before a public launch.",
+                "Switched off until NDMA confirms the reuse terms in writing.",
     },
     "pwd_uk": {
         "name": "Uttarakhand PWD road-closure dashboard",
@@ -53,9 +57,9 @@ SOURCES = {
         "url": "https://mis.pwduk.in/pwd/roadClosure",
         "licence": "Public government dashboard; no explicit reuse licence found",
         "attribution": "Road closures: Public Works Department, Uttarakhand",
-        "status": "active",
+        "status": "awaiting_permission",
         "note": "Linked from the USDMA website. Officers' names and phone numbers on the page are discarded. "
-                "Get PWD's written permission before a public launch.",
+                "Switched off until PWD gives written permission.",
     },
     "utc": {
         "name": "Uttarakhand Transport Corporation timetable",
@@ -94,3 +98,15 @@ SOURCES = {
         "note": "Entered through validated CSV templates.",
     },
 }
+
+# Which source each hazard feed (an ImportRun.pipeline) depends on.
+FEEDS = {"warnings": "ndma_sachet", "closures": "pwd_uk"}
+
+
+def awaiting_permission():
+    return [key for key, info in SOURCES.items() if info["status"] == "awaiting_permission"]
+
+
+def connected(feed):
+    """False while the feed's source is switched off. Unlisted feeds need no permission."""
+    return FEEDS.get(feed) not in awaiting_permission()

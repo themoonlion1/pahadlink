@@ -15,7 +15,7 @@ import re
 
 from backend import models
 from backend.ingestion.common import fold, haversine_km, import_run
-from backend.provenance import PILOT
+from backend.provenance import PILOT, permitted
 
 PLACE_ON_ROUTE_KM = 1.5
 PLACE_ELSEWHERE_KM = 3.0         # a mapped place this far off proves a road goes elsewhere
@@ -90,7 +90,7 @@ def rebuild(db):
         db.query(models.SegmentLink).delete()
         db.query(models.RoutePlace).delete()
         places = db.query(models.Place).all()
-        closures = db.query(models.RoadClosure).all()
+        closures = db.query(models.RoadClosure).filter(permitted(models.RoadClosure)).all()
         slides = db.query(models.LandslideEvent).all()
         for route in db.query(models.Route).filter(
                 models.Route.dataset == PILOT, models.Route.corridor_key.isnot(None)):

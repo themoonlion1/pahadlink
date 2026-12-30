@@ -18,9 +18,10 @@ IST as well, so ages can be computed by plain subtraction on any server timezone
 import os
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 
 from backend.hosting import hosted
+from backend.ingestion.sources import awaiting_permission
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -58,15 +59,21 @@ def data_mode() -> str:
     return DEMO if mode == DEMO else PILOT
 
 
+def permitted(model):
+    """SQL condition leaving out rows from sources we do not yet have permission to reuse."""
+    return or_(model.source.is_(None), model.source.notin_(awaiting_permission()))
+
+
 def visible(model):
     """
     SQL condition restricting ``model`` to the active dataset. Rows with no dataset
     (created before the migration, or by hand in a test) stay visible in both modes on a
     local machine. On the internet an unlabelled row is not assumed to be real, so it is hidden.
+    Rows from a source that is switched off are never shown.
     """
     if hosted():
-        return model.dataset == data_mode()
-    return or_(model.dataset == data_mode(), model.dataset.is_(None))
+        return and_(model.dataset == data_mode(), permitted(model))
+    return and_(or_(model.dataset == data_mode(), model.dataset.is_(None)), permitted(model))
 
 
 def age_hours(moment, now=None):

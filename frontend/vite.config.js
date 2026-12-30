@@ -22,7 +22,7 @@ function requireHostedBackend(mode) {
   // Comparing with the parsed origin rules out paths, queries and embedded passwords.
   const exact = url?.protocol === 'https:' && url.origin === address.replace(/\/$/, '').toLowerCase()
   if (!exact || /^(localhost|127\.|\[|0\.0\.0\.0)/.test(url.hostname)) {
-    throw new Error('Set VITE_API_BASE to the backend address, e.g. https://example.onrender.com (https, no path).')
+    throw new Error('Set VITE_API_BASE to the backend address, e.g. https://example.vercel.app (https, no path).')
   }
 }
 

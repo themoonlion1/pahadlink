@@ -144,12 +144,14 @@ class AssistanceAgent:
                 x["distance_km"] - (10 if x["provider"].subtype == "hospital" else 0)))
         return nearby
 
-    def create_help_request(self, location_lat: float, location_lon: float, problem_type: str, severity: int, description: str = None, user_id=None):
-        # Create help request record
+    def create_help_request(self, location_lat: float, location_lon: float, problem_type: str, severity: int, description: str = None, user_id=None,
+                            approximate: bool = False):
+        # The search below uses the exact position. Only a rounded one (about 1 km) is stored, and a
+        # placeholder town is not stored at all: it would read as somebody's real location.
         help_req = models.HelpRequest(
             user_id=user_id,
-            location_lat=location_lat,
-            location_lon=location_lon,
+            location_lat=None if approximate else round(location_lat, 2),
+            location_lon=None if approximate else round(location_lon, 2),
             problem_type=problem_type,
             severity=severity,
             description=description,
@@ -166,6 +168,7 @@ class AssistanceAgent:
             location_lat, location_lon, problem_type
         )
         contact = {"notified": False, "emergency_numbers": EMERGENCY_NUMBERS,
+                   "location_basis": "placeholder" if approximate else "device",
                    "contact_note": "PahadLink has not contacted anyone. Call the provider or an emergency number yourself."}
         if nearby:
             nearby = self._rank(nearby, problem_type, severity)

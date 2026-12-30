@@ -13,7 +13,7 @@ Steps 2 and 3 are one transaction: if any statement fails, the database is as it
 Safe to re-run: with nothing to do it makes no backup and changes nothing.
 
 Render runs this before each deploy (render.yaml). There it only creates or extends tables, and
-a failure stops the deploy. Backups are Render's job: see docs/DEPLOYMENT.md.
+a failure stops the deploy. Hosted backups are the provider's job: see docs/DEPLOYMENT.md.
 
 Run:  python -m backend.migrate_real_data
 """
@@ -69,7 +69,7 @@ def backup(engine):
     """Copy the SQLite file; returns the backup path, or None for Postgres or an in-memory database."""
     db_file = engine.url.database
     if engine.url.get_backend_name() != "sqlite":
-        return None         # Render keeps point-in-time backups; see docs/DEPLOYMENT.md
+        return None         # the provider keeps restore points; see docs/DEPLOYMENT.md
     if not db_file or db_file == ":memory:" or not Path(db_file).exists():
         return None
     folder = Path(db_file).parent / "backups"

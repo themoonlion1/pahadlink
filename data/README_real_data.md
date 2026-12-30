@@ -126,6 +126,11 @@ so the shipped DB already **passes** `verify_phase1`.
 
 ## Community observation logging
 
+> **The bundled file is synthetic demonstration data.** Its reports and contact details are invented:
+> they describe no real event or person, and the contacts are placeholders (`sample-contact-1` and so on).
+> The importer loads it as demo data only. Never put real form responses in this file, because the
+> repository is public. Keep them in `data/field/`, which git ignores.
+
 `data/community_reports_almora_dwarahat.csv` is a sample **Google-Form export**
 (the importer matches columns by keyword, so the form can ask friendly
 questions). Recommended form fields:
