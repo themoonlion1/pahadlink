@@ -1,3 +1,8 @@
+> **Superseded.** This describes Phase 1, whose rows are now labelled as **demo** data: the timetable
+> cites no source document, and the segments were interpolated (32 km, while the mapped road is 72 km).
+> For current real data see [`docs/data_sources.md`](../docs/data_sources.md) and
+> [`docs/coverage_report.md`](../docs/coverage_report.md).
+
 # Real-data layer — Pilot corridor (Almora → Dwarahat)
 
 Phase 1 of the roadmap replaces **synthetic** data with **real** data on ONE

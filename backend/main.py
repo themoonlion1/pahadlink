@@ -1,35 +1,38 @@
+import logging
+
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi import FastAPI, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
 from datetime import datetime
 
 from backend.database import SessionLocal
 from backend import models
+from backend.hosting import beta_gate, check_configuration, cors_options, hosted, simulation_only
 from backend.agents.coordinator import CoordinatorAgent
 from backend.agents.emergency import EmergencyAgent
+from backend.provenance import (
+    PILOT, REPORTED, UNVERIFIED, age_hours, data_mode, is_stale, now_ist,
+    provenance_dict, visible)
 
 # Note: offline/relay logic lives in ConnectivityAgent (see the /api/offline/* and
 # /api/connectivity/* endpoints), so OfflineManager / SyncManager / BluetoothMock are
 # intentionally not imported here — there is a single source of truth for that state.
+logger = logging.getLogger("pahadlink")
+
+check_configuration()
 app = FastAPI(
     title="PahadLink API",
     version="0.1.0",
     description="Multi-agent AI platform for mountain mobility and safety",
+    **({"docs_url": None, "redoc_url": None, "openapi_url": None} if hosted() else {}),
 )
-# BUGFIX: the Vite dev-server port is not guaranteed. If 5173 is already in use, Vite
-# silently starts on 5174/5175/..., and a hardcoded origin list then makes the browser
-# block *every* API call. The symptom is nasty because the app still renders: each card
-# just shows "Couldn't reach the PahadLink server". Allowing any localhost port removes
-# that whole failure class in development. Restrict this to real origins before deploying.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Order matters: the last middleware added runs first. CORS has to wrap the beta gate, or the
+# browser would hide a 401 behind an unexplained network error.
+app.middleware("http")(beta_gate)
+app.add_middleware(GZipMiddleware, minimum_size=2000)
+app.add_middleware(CORSMiddleware, allow_methods=["GET", "POST"], allow_headers=["*"], **cors_options())
 # ========== Pydantic Models ==========
 class QueryRequest(BaseModel):
     origin: str
@@ -46,15 +49,15 @@ class EmergencyRespondRequest(BaseModel):
     action: str  # "confirm" or "cancel"
 
 class HelpRequest(BaseModel):
-    location_lat: float
-    location_lon: float
-    problem_type: str
-    severity: int
-    description: Optional[str] = None
+    location_lat: float = Field(ge=-90, le=90)
+    location_lon: float = Field(ge=-180, le=180)
+    problem_type: str = Field(max_length=50)
+    severity: int = Field(ge=1, le=5)
+    description: Optional[str] = Field(None, max_length=1000)
     user_id: Optional[int] = None    
 
 class OfflineMessageRequest(BaseModel):
-    content: str
+    content: str = Field(max_length=1000)
     sender_id: Optional[int] = None
     recipient_id: Optional[int] = None
 
@@ -62,9 +65,9 @@ class ConnectivitySetStateRequest(BaseModel):
     state: str  # ONLINE, LIMITED, OFFLINE, RELAY_AVAILABLE, NO_RELAY
 
 class CommunityReportRequest(BaseModel):
-    report_type: str
-    description: str
-    severity: Optional[int] = None
+    report_type: str = Field(max_length=50)
+    description: str = Field(max_length=1000)
+    severity: Optional[int] = Field(None, ge=1, le=5)
     origin: Optional[str] = None
     destination: Optional[str] = None
     user_id: Optional[int] = None
@@ -85,7 +88,7 @@ def health_check():
 # ========== Route Listing ==========
 @app.get("/api/routes")
 def get_all_routes(db=Depends(get_db)):
-    routes = db.query(models.Route).order_by(models.Route.id).all()
+    routes = db.query(models.Route).filter(visible(models.Route)).order_by(models.Route.id).all()
     # BUGFIX: `id` used to be omitted. One corridor can legitimately have several
     # variants (Almora->Dwarahat exists twice: a 32 km mountain road and a 36.8 km
     # valley road), so without an id the client cannot tell them apart and any
@@ -102,6 +105,10 @@ def get_all_routes(db=Depends(get_db)):
                 "elevation_m": r.elevation_m,
                 "slope_degree": r.slope_degree,
                 "base_hazard_score": r.base_hazard_score,
+                "variant": r.variant,
+                "districts": r.districts,
+                "road_refs": r.road_refs,
+                "provenance": provenance_dict(r, "roads"),
             }
             for r in routes
         ]
@@ -129,8 +136,9 @@ def query(request: QueryRequest, db=Depends(get_db)):
 
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("request failed")      # details go to the log: they can name hosts and SQL
+        raise HTTPException(status_code=500, detail="Something went wrong on the server.")
 
 # ========== Transit Board ==========
 @app.get("/api/transit/board")
@@ -144,13 +152,16 @@ def transit_board(origin: str, destination: str, target_time: Optional[str] = No
     try:
         parsed_time = datetime.fromisoformat(target_time) if target_time else None
         coordinator = CoordinatorAgent(db)
-        return coordinator.get_transit_board(
+        board = coordinator.get_transit_board(
             origin=origin, destination=destination, target_time=parsed_time
         )
+        board["places_along_route"] = _places_along(db, origin, destination)
+        return board
     except ValueError:
         raise HTTPException(status_code=400, detail="target_time must be ISO format, e.g. 2026-08-23T08:00:00")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("request failed")      # details go to the log: they can name hosts and SQL
+        raise HTTPException(status_code=500, detail="Something went wrong on the server.")
 
 # ========== Weather (latest observation for a corridor) ==========
 @app.get("/api/weather/latest")
@@ -164,6 +175,8 @@ def get_latest_weather(origin: str, destination: str, db=Depends(get_db)):
     route = agent.get_route(origin, destination)
     if not route:
         raise HTTPException(status_code=404, detail="Route not found")
+    if route.dataset == PILOT:
+        return _corridor_weather(db, agent, route)
     w = agent.get_latest_weather(route.id)
     if not w:
         # BUGFIX: this used to return a bare {"available": false}, which the UI could
@@ -178,12 +191,12 @@ def get_latest_weather(origin: str, destination: str, db=Depends(get_db)):
                 f"No weather observations recorded for {origin} to {destination} "
                 f"(route {route.id}) yet."
             ),
-            "how_to_populate": "python scripts/poll_open_meteo.py --backfill 3",
+            "how_to_populate": "python scripts/repair_demo_db.py --apply --seed-demo-weather",
         }
 
-    age_hours = None
+    age = None
     if w.timestamp:
-        age_hours = round((datetime.now() - w.timestamp).total_seconds() / 3600.0, 1)
+        age = age_hours(w.timestamp)
     return {
         "available": True,
         "route_id": route.id,
@@ -196,10 +209,143 @@ def get_latest_weather(origin: str, destination: str, db=Depends(get_db)):
         "source": w.source,
         # Provenance and freshness travel with the reading so the UI never has to
         # imply a 5-day-old simulated value is a live measurement.
-        "age_hours": age_hours,
-        "stale": (age_hours is not None and age_hours > 6),
+        "age_hours": age,
+        "stale": (age is not None and age > 6),
         "is_real_observation": w.source in ("open_meteo", "real"),
+        "data_class": w.data_class,
     }
+
+def _corridor_weather(db, agent, route):
+    """
+    Conditions now in every grid cell the road crosses. The headline is the cell with the
+    worst conditions, since that is what a traveller has to get through.
+    """
+    from backend.agents.hazard.segment_risk import SegmentRiskAssessor
+    segments = db.query(models.RouteSegment).filter_by(route_id=route.id).order_by(
+        models.RouteSegment.segment_index).all()
+    now = now_ist()
+    cells = SegmentRiskAssessor(db, agent.calculate_weather_risk).weather_at(
+        {s.weather_key for s in segments}, now)
+    if not cells:
+        return {
+            "available": False, "route_id": route.id,
+            "reason": "No weather covering the current hour. It was never imported, or the last forecast has run out.",
+            "how_to_populate": "python -m scripts.ingest weather",
+        }
+    along, seen = [], set()
+    for s in segments:
+        cell = cells.get(s.weather_key)
+        if s.weather_key in seen or not cell:
+            continue
+        seen.add(s.weather_key)
+        w = cell["row"]
+        along.append({
+            "from_km": s.start_km, "district": s.district, "temperature_c": w.temperature_c,
+            "rainfall_mm": w.rainfall_mm, "rain_24h_mm": cell["rain_24h_mm"],
+            "peak_rain_next_6h_mm": cell["peak_rain_next_6h_mm"], "visibility_km": w.visibility_km,
+            "wind_speed_kmh": w.wind_speed_kmh, "snow_flag": w.snow_flag, "data_class": w.data_class,
+        })
+    head = max((c["row"] for c in cells.values()), key=agent.calculate_weather_risk)
+    fetched = min(c["row"].last_seen_at for c in cells.values())
+    return {
+        "available": True, "route_id": route.id, "timestamp": head.timestamp.isoformat(),
+        "temperature_c": head.temperature_c, "rainfall_mm": head.rainfall_mm,
+        "visibility_km": head.visibility_km, "wind_speed_kmh": head.wind_speed_kmh,
+        "snow_flag": bool(head.snow_flag), "source": head.source, "data_class": head.data_class,
+        # Age of the model run we hold, not of the hour it describes.
+        "age_hours": age_hours(fetched, now), "stale": is_stale("weather", fetched, now),
+        "is_real_observation": False,       # numerical model output, never a station reading
+        "cells_missing": len({s.weather_key for s in segments}) - len(along),
+        "along_route": along,
+    }
+
+
+def _places_along(db, origin, destination):
+    """Mapped towns and villages the main road passes. Not a list of bus stops."""
+    route = db.query(models.Route).filter_by(origin=origin, destination=destination).filter(
+        visible(models.Route)).order_by(models.Route.id).first()
+    if not route:
+        return []
+    rows = db.query(models.RoutePlace, models.Place).join(
+        models.Place, models.Place.id == models.RoutePlace.place_id).filter(
+        models.RoutePlace.route_id == route.id).order_by(models.RoutePlace.km).all()
+    return [{"name": p.name, "km": r.km, "place_type": p.place_type}
+            for r, p in rows if p.place_type != "village" or r.offset_km <= 0.3]
+
+
+# ========== Data provenance, coverage, warnings, closures ==========
+@app.get("/api/data/status")
+def get_data_status(db=Depends(get_db)):
+    """Which dataset is being served, from which sources, how fresh, and on what terms."""
+    from backend.ingestion.coverage import source_status
+    return {"mode": data_mode(), "sources": source_status(db)}
+
+
+@app.get("/api/coverage")
+def get_coverage(db=Depends(get_db)):
+    from backend.ingestion.coverage import corridor_coverage, district_coverage
+    return {"corridors": corridor_coverage(db), "districts": district_coverage(db)}
+
+
+def _feed_meta(db, pipeline):
+    """An empty list from a feed that has not been read lately does not mean 'all clear'."""
+    from backend.ingestion.common import last_success
+    run = last_success(db, pipeline)
+    checked = run.finished_at if run else None
+    return {"last_checked": checked.isoformat() if checked else None,
+            "age_hours": age_hours(checked), "stale": is_stale(pipeline, checked)}
+
+
+def _route_or_404(db, origin, destination):
+    route = db.query(models.Route).filter_by(origin=origin, destination=destination).filter(
+        visible(models.Route)).order_by(models.Route.id).first()
+    if not route:
+        raise HTTPException(status_code=404, detail="Route not found")
+    return route
+
+
+@app.get("/api/warnings")
+def get_warnings(origin: Optional[str] = None, destination: Optional[str] = None, db=Depends(get_db)):
+    """Official warnings in force now, for all of Kumaun or for the districts a corridor crosses."""
+    W, now = models.OfficialWarning, now_ist()
+    rows = db.query(W).filter(visible(W), W.expires_at >= now, W.effective_at <= now).order_by(
+        W.effective_at.desc()).all()
+    if origin and destination:
+        crossed = {d.strip() for d in (_route_or_404(db, origin, destination).districts or "").split(",")}
+        rows = [w for w in rows if crossed & set(w.districts.strip(",").split(","))]
+    return {**_feed_meta(db, "warnings"), "warnings": [{
+        "id": w.id, "event": w.event, "severity": w.severity, "headline": w.headline,
+        "sender": w.sender, "districts": w.districts.strip(",").split(","),
+        "effective_at": w.effective_at.isoformat(), "expires_at": w.expires_at.isoformat(),
+        "provenance": provenance_dict(w)} for w in rows]}
+
+
+@app.get("/api/closures")
+def get_closures(origin: Optional[str] = None, destination: Optional[str] = None,
+                 district: Optional[str] = None, include_open: bool = False, limit: int = 50,
+                 db=Depends(get_db)):
+    """Reported road closures. With a corridor, only those matched to it (``basis`` says how)."""
+    C = models.RoadClosure
+    query, basis = db.query(C).filter(visible(C)), {}
+    if origin and destination:
+        route = _route_or_404(db, origin, destination)
+        links = db.query(models.SegmentLink).join(
+            models.RouteSegment, models.RouteSegment.id == models.SegmentLink.segment_id).filter(
+            models.RouteSegment.route_id == route.id, models.SegmentLink.kind == "closure").all()
+        basis = {link.record_id: link.basis for link in links}
+        query = query.filter(C.id.in_(basis))
+    if district:
+        query = query.filter(C.district == district)
+    if not include_open:
+        query = query.filter(C.status.in_(("closed", "partial")))
+    rows = query.order_by(C.closed_at.desc()).limit(min(limit, 200)).all()
+    return {**_feed_meta(db, "closures"), "closures": [{
+        "id": c.id, "road_name": c.road_name, "road_type": c.road_type, "district": c.district,
+        "km_text": c.km_text, "status": c.status, "closed_at": c.closed_at.isoformat(),
+        "expected_open_at": c.expected_open_at.isoformat() if c.expected_open_at else None,
+        "opened_at": c.opened_at.isoformat() if c.opened_at else None,
+        "reason": c.reason, "basis": basis.get(c.id), "provenance": provenance_dict(c)} for c in rows]}
+
 
 # ========== Community Reports ==========
 @app.get("/api/community-reports")
@@ -208,12 +354,13 @@ def list_community_reports(limit: int = 10, origin: Optional[str] = None,
     """Recent community-sourced reports (landslide, fog, taxi/bus sightings, etc.)."""
     route_id = None
     if origin and destination:
-        route = db.query(models.Route).filter_by(origin=origin, destination=destination).first()
+        route = db.query(models.Route).filter_by(origin=origin, destination=destination).filter(
+            visible(models.Route)).order_by(models.Route.id).first()
         route_id = route.id if route else None
         if route_id is None:
             return {"reports": []}
 
-    query = db.query(models.CommunityReport)
+    query = db.query(models.CommunityReport).filter(visible(models.CommunityReport))
     if route_id is not None:
         query = query.filter_by(route_id=route_id)
     reports = query.order_by(models.CommunityReport.created_at.desc()).limit(limit).all()
@@ -228,6 +375,9 @@ def list_community_reports(limit: int = 10, origin: Optional[str] = None,
             "severity": r.severity,
             "confidence": r.confidence,
             "verified_count": r.verified_count,
+            "source": r.source,
+            "data_class": r.data_class,
+            "verification_status": r.verification_status,
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "route": {"origin": route.origin, "destination": route.destination} if route else None,
         })
@@ -239,7 +389,7 @@ def create_community_report(request: CommunityReportRequest, db=Depends(get_db))
     if request.origin and request.destination:
         route = db.query(models.Route).filter_by(
             origin=request.origin, destination=request.destination
-        ).first()
+        ).filter(visible(models.Route)).order_by(models.Route.id).first()
         route_id = route.id if route else None
 
     report = models.CommunityReport(
@@ -250,6 +400,8 @@ def create_community_report(request: CommunityReportRequest, db=Depends(get_db))
         severity=request.severity,
         source="app_user",
         confidence=0.5,
+        dataset=data_mode(), data_class=REPORTED, verification_status=UNVERIFIED,
+        created_at=now_ist(), updated_at=now_ist(), observed_at=now_ist(), imported_at=now_ist(),
     )
     db.add(report)
     db.commit()
@@ -277,7 +429,7 @@ def emergency_respond(request: EmergencyRespondRequest, db=Depends(get_db)):
     return result
 
 # ========== Emergency Events List ==========
-@app.get("/api/emergency/events")
+@app.get("/api/emergency/events", dependencies=[Depends(simulation_only)])
 def get_emergency_events(db=Depends(get_db), limit: int = 10):
     events = db.query(models.EmergencyEvent).order_by(models.EmergencyEvent.timestamp.desc()).limit(limit).all()
     return {
@@ -313,7 +465,7 @@ def get_risk_map_data(origin: Optional[str] = None, destination: Optional[str] =
 # Note: these delegate to ConnectivityAgent (not OfflineManager/SyncManager/BluetoothMock
 # directly) so offline state is consistent with /api/connectivity/* rather than being a
 # second, independent implementation of the same thing.
-@app.post("/api/offline/message")
+@app.post("/api/offline/message", dependencies=[Depends(simulation_only)])
 def store_offline_message(request: OfflineMessageRequest, db=Depends(get_db)):
     from backend.agents.connectivity import ConnectivityAgent
     agent = ConnectivityAgent(db)
@@ -328,7 +480,7 @@ def store_offline_message(request: OfflineMessageRequest, db=Depends(get_db)):
         "is_synced": msg.is_synced,
     }
 
-@app.post("/api/offline/sync")
+@app.post("/api/offline/sync", dependencies=[Depends(simulation_only)])
 def sync_offline_messages(db=Depends(get_db)):
     from backend.agents.connectivity import ConnectivityAgent
     agent = ConnectivityAgent(db)
@@ -362,7 +514,7 @@ def get_connectivity_status(db=Depends(get_db)):
     agent = ConnectivityAgent(db)
     return agent.get_status()
 
-@app.post("/api/connectivity/set-state")
+@app.post("/api/connectivity/set-state", dependencies=[Depends(simulation_only)])
 def set_connectivity_state(request: ConnectivitySetStateRequest, db=Depends(get_db)):
     """
     Manually set the connectivity state. In a real client, the device itself would

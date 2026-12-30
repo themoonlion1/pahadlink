@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import random
-from backend.database import SessionLocal
+from backend.database import SessionLocal, engine, require_local_database
+from backend.migrate_real_data import classify_legacy
 from backend import models
 from backend import pilot_corridor as pilot
 
@@ -81,7 +82,9 @@ def ensure_story_routes(db):
     """
     ensured = []
     for origin, destination, distance, terrain, hazard in STORY_ROUTES:
-        route = db.query(models.Route).filter_by(origin=origin, destination=destination).first()
+        route = db.query(models.Route).filter_by(
+            origin=origin, destination=destination
+        ).filter(models.Route.dataset.is_distinct_from("pilot")).first()
         if route is None:
             route = models.Route(
                 origin=origin,
@@ -185,6 +188,7 @@ def generate_vehicle_availability_for_route(db, route, days=7):
             db.add(va)
 
 def main():
+    require_local_database()
     db = SessionLocal()
 
     # --- PILOT-CORRIDOR PROTECTION (Phase 1) -------------------------------
@@ -204,11 +208,12 @@ def main():
 
     print("Deleting old synthetic data (pilot corridor is preserved)...")
     for model in (models.VehicleAvailability, models.Incident, models.WeatherObservation):
-        q = db.query(model)
+        # Never touch imported/collected rows: only the generators' own output is replaced.
+        q = db.query(model).filter(model.dataset.is_distinct_from("pilot"))
         if pilot_ids:
             q = q.filter(~model.route_id.in_(pilot_ids))
         q.delete(synchronize_session=False)
-    rq = db.query(models.Route)
+    rq = db.query(models.Route).filter(models.Route.dataset.is_distinct_from("pilot"))
     if pilot_ids:
         rq = rq.filter(~models.Route.id.in_(pilot_ids))
     rq.delete(synchronize_session=False)
@@ -237,6 +242,7 @@ def main():
             print(f"  Progress: {idx+1}/{len(routes)} routes processed")
 
     db.commit()
+    classify_legacy(engine)   # label everything above as synthetic demo data
     print(f"Total routes: {db.query(models.Route).count()}")
     print(f"Total weather obs: {db.query(models.WeatherObservation).count()}")
     print(f"Total incidents: {db.query(models.Incident).count()}")

@@ -26,7 +26,7 @@ Run:  python -m backend.import_real_timetable [optional/path/to.csv]
 """
 import sys
 
-from backend.database import SessionLocal
+from backend.database import SessionLocal, require_local_database
 from backend import models
 from backend import pilot_corridor as pilot
 
@@ -35,7 +35,7 @@ def resolve_primary_pilot_route(db):
     """The primary Almora->Dwarahat route (the real 'mountain' road; else lowest id)."""
     routes = db.query(models.Route).filter_by(
         origin=pilot.PILOT_ORIGIN, destination=pilot.PILOT_DESTINATION
-    ).all()
+    ).filter(models.Route.dataset.is_distinct_from("pilot")).all()
     if not routes:
         raise SystemExit(
             f"No route {pilot.PILOT_ORIGIN} -> {pilot.PILOT_DESTINATION} found. "
@@ -46,6 +46,7 @@ def resolve_primary_pilot_route(db):
 
 
 def main(csv_path: str = None):
+    require_local_database()
     db = SessionLocal()
     try:
         route = resolve_primary_pilot_route(db)

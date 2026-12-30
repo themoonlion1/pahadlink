@@ -1,0 +1,13 @@
+# A mechanic, towing service, taxi union, clinic ... that agreed to be listed
+# Lines starting with # are ignored. Times are IST. * = required
+#   name*: text
+#   service_type*: mechanic | puncture | towing | fuel | medical | pharmacy | police | fire | electric_charge | accommodation | general
+#   latitude*: number 28.5-31.0
+#   longitude*: number 78.5-81.5
+#   phone*: text
+#   district*: Almora | Bageshwar | Champawat | Nainital | Pithoragarh | Udham Singh Nagar
+#   consent_to_list*: yes | no
+#   address: text
+#   opening_hours: text
+#   checked_on: YYYY-MM-DD
+name,service_type,latitude,longitude,phone,district,consent_to_list,address,opening_hours,checked_on

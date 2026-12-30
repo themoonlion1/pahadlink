@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session
 from backend import models
 from backend.agents.hazard.predictor import HazardPredictor
 from backend.agents.hazard.risk_engine import calculate_weighted_risk
+from backend.agents.hazard.segment_risk import SegmentRiskAssessor, summarise
+from backend.provenance import PILOT, now_ist, visible
 
 
 class HazardAgent:
@@ -23,9 +25,10 @@ class HazardAgent:
         self.predictor = HazardPredictor()
 
     def get_route(self, origin: str, destination: str):
+        # Lowest id = the corridor's main road; variants are imported after it.
         return self.db.query(models.Route).filter_by(
             origin=origin, destination=destination
-        ).first()
+        ).filter(visible(models.Route)).order_by(models.Route.id).first()
 
     def get_latest_weather(self, route_id: int):
         return self.db.query(models.WeatherObservation).filter_by(
@@ -81,7 +84,7 @@ class HazardAgent:
         return min(total, 100.0)
 
     def compute_risk_score(self, route: models.Route, persist: bool = False,
-                           include_segments: bool = True) -> dict:
+                           include_segments: bool = True, when: datetime = None) -> dict:
         """
         Compute a route's hazard assessment.
 
@@ -94,6 +97,9 @@ class HazardAgent:
         that want a stored record should ask for it explicitly rather than every read
         silently writing to the database.
         """
+        if route.dataset == PILOT:
+            return self._assess_imported_route(route, persist, include_segments, when)
+
         base = route.base_hazard_score
         latest_weather = self.get_latest_weather(route.id)
         weather_risk = self.calculate_weather_risk(latest_weather)
@@ -192,6 +198,30 @@ class HazardAgent:
             "predicted_probability": predicted_probability,
             "segments": segments,
         }
+
+    def _assess_imported_route(self, route, persist, include_segments, when):
+        """Real corridors: evidence per segment, no model trained on synthetic labels."""
+        assessor = SegmentRiskAssessor(self.db, self.calculate_weather_risk)
+        results, feeds, warnings, weather = assessor.assess(route, when)
+        if not results:
+            raise ValueError(f"Route {route.id} has no segments; re-run the roads import")
+        summary = summarise(route, results, feeds, warnings, weather, assessor.now)
+        if persist:
+            self.db.add(models.RiskAssessment(
+                route_id=route.id, timestamp=now_ist(),
+                observed_condition=json.dumps({"available": summary["evidence"]["available"],
+                                               "missing": summary["evidence"]["missing"]}),
+                predicted_probability=None, risk_score=summary["risk_score"],
+                confidence=summary["confidence"], source=summary["source"],
+                explanation="; ".join(summary["reasons"])))
+            for seg in self.db.query(models.RouteSegment).filter_by(route_id=route.id):
+                match = next(r for r in results if r["segment_id"] == seg.id)
+                seg.current_risk_score, seg.risk_level = match["risk_score"], match["risk_level"]
+                seg.last_updated = now_ist()
+            self.db.commit()
+        if not include_segments:
+            summary["segments"] = []
+        return summary
 
     def compute_segment_risks(self, route: models.Route, weather_risk: float,
                               incident_risk: float, persist: bool = False) -> list:

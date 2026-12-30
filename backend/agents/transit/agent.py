@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 from backend import models
+import math
 import numpy as np
+
+from backend.provenance import PILOT, data_mode, now_ist, visible
 
 
 class TransitAgent:
@@ -23,6 +26,11 @@ class TransitAgent:
     # _get_historical_delay_statistics for why this exists.
     LOOKBACK_LADDER_DAYS = (7, 30, 90, None)   # None = all recorded history
 
+    # Below this many observations a spread or a probability is noise, so none is given.
+    MIN_OBSERVATIONS = 5
+    TAXI_LOOKBACK_DAYS = 90
+    TAXI_HOUR_WINDOW = 2          # compare with waits that began within 2 h of this time of day
+
     def _delay_stats_within(self, route_id: int, days):
         """
         Summarise completed trips for a route within the last ``days``
@@ -31,9 +39,10 @@ class TransitAgent:
         query = self.db.query(models.TransitTrip).join(models.TransitSchedule).filter(
             models.TransitSchedule.route_id == route_id,
             models.TransitTrip.status == "completed",
+            visible(models.TransitTrip),
         )
         if days is not None:
-            cutoff = datetime.now() - timedelta(days=days)
+            cutoff = now_ist() - timedelta(days=days)
             query = query.filter(models.TransitTrip.actual_departure_datetime >= cutoff)
         trips = query.all()
 
@@ -97,9 +106,10 @@ class TransitAgent:
             ladder.insert(0, days)
         for window in ladder:
             stats = self._delay_stats_within(route_id, window)
-            if stats["count"] > 0:
+            # Prefer recent trips, but not a recent sample too small to say anything.
+            if stats["count"] >= self.MIN_OBSERVATIONS:
                 return stats
-        return stats   # no history at any window; last result carries count 0
+        return stats   # all recorded history: possibly too few trips, possibly none
 
     def _get_next_scheduled_departure(self, route_id: int, after_time: datetime):
         """
@@ -159,11 +169,11 @@ class TransitAgent:
         Return a transit board for a given origin/destination/time.
         """
         if target_time is None:
-            target_time = datetime.now()
+            target_time = now_ist()
 
         routes = self.db.query(models.TransitRoute).filter_by(
             origin=origin, destination=destination
-        ).all()
+        ).filter(visible(models.TransitRoute)).all()
 
         services = []
         for route in routes:
@@ -176,12 +186,74 @@ class TransitAgent:
             elif route.route_type == "semi_scheduled":
                 services.append(self._build_semi_scheduled_service(route, operator, target_time))
 
+        if data_mode() == PILOT:
+            taxi = self._build_observed_taxi_service(origin, destination, target_time)
+            if taxi:
+                services.append(taxi)
+
         return {
             "origin": origin,
             "destination": destination,
             "target_time": target_time.isoformat(),
             "services": services,
             "best_option": self._summarize_best_option(services),
+            # Says why the board is empty, so a missing dataset never reads as "no buses run".
+            "data_gap": None if services else (
+                f"No verified timetable or field observation has been collected for {origin} → "
+                f"{destination} yet. Buses and shared taxis may well be running."),
+        }
+
+    def _build_observed_taxi_service(self, origin, destination, target_time):
+        """Shared taxis from recorded waits at the stand; nothing is modelled or assumed."""
+        T = models.TaxiObservation
+        rows = self.db.query(T).filter(
+            visible(T), T.origin == origin, T.destination == destination,
+            T.observed_at >= now_ist() - timedelta(days=self.TAXI_LOOKBACK_DAYS)).all()
+        if not rows:
+            return None
+
+        def hours_apart(moment):
+            gap = abs((moment.hour * 60 + moment.minute) - (target_time.hour * 60 + target_time.minute)) / 60
+            return min(gap, 24 - gap)
+
+        # A wait that ended without a taxi leaving is a real "no", so it counts against.
+        usable = [r for r in rows if r.departed is not None
+                  and not (r.departed and r.wait_minutes is None)
+                  and hours_apart(r.observed_at) <= self.TAXI_HOUR_WINDOW]
+        n, last = len(usable), max(r.observed_at for r in rows)
+        enough = n >= self.MIN_OBSERVATIONS
+        share = interval = median = None
+        if enough:
+            hits = sum(1 for r in usable if r.departed and r.wait_minutes <= 20)
+            share = hits / n
+            z = 1.645                                   # 90% Wilson score interval
+            centre = (share + z * z / (2 * n)) / (1 + z * z / n)
+            half = z * math.sqrt(share * (1 - share) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+            interval = [round(max(0.0, centre - half), 2), round(min(1.0, centre + half), 2)]
+            waits = [r.wait_minutes for r in usable if r.departed]
+            median = float(np.median(waits)) if waits else None
+        age = round((now_ist() - last).total_seconds() / 3600.0, 1)
+        return {
+            "service_id": None, "service_name": f"{origin}-{destination} shared taxi",
+            "operator": ", ".join(sorted({r.operator for r in rows if r.operator})) or "Operators not recorded",
+            "route_type": "semi_scheduled", "vehicle_type": "shared_taxi", "vehicle_number": None,
+            "scheduled_departure": None, "predicted_departure": None,
+            "predicted_departure_window": None, "predicted_arrival_window": None,
+            "window_label": None, "delay_minutes": None, "delay_std_minutes": None,
+            "frequency_minutes": None, "median_wait_minutes": median,
+            "confidence": None, "reliability_score": None,
+            "status": "observed" if enough else "insufficient_evidence",
+            "availability_probability": round(share, 2) if enough else None,
+            "availability_interval": interval,
+            "evidence_status": "observed" if enough else "insufficient",
+            "data_class": "measured",
+            "reliability": {
+                "sample_count": n, "data_freshness_hours": age, "lookback_days": self.TAXI_LOOKBACK_DAYS,
+                "stale": age > 24 * 30, "operator_verified": False, "operator_reliability": None,
+                "note": (f"Share of {n} recorded waits near this time of day that ended within 20 min." if enough
+                         else f"Only {n} recorded wait(s) near this time of day; "
+                              f"{self.MIN_OBSERVATIONS} are needed for an estimate.")},
+            "stops": [],
         }
 
     def _build_scheduled_service(self, route, operator, target_time):
@@ -199,9 +271,9 @@ class TransitAgent:
         ).first()
         if schedule:
             vehicle = self.db.query(models.TransitVehicle).filter_by(id=schedule.vehicle_id).first()
-            vehicle_number = vehicle.vehicle_number if vehicle else "Unknown"
+            vehicle_number = vehicle.vehicle_number if vehicle else None
         else:
-            vehicle_number = "Unknown"
+            vehicle_number = None
 
         predicted_dep = None
         dep_window_low = None
@@ -210,7 +282,8 @@ class TransitAgent:
         arr_window_high = None
         window_label = None
 
-        if next_dep and med_delay is not None:
+        enough = count >= self.MIN_OBSERVATIONS
+        if next_dep and enough:
             # Point estimate (kept for compatibility / display), plus an honest window.
             predicted_dep = next_dep + timedelta(minutes=med_delay)
             spread = std_delay if std_delay is not None else 0.0
@@ -231,9 +304,10 @@ class TransitAgent:
                 arr_window_low = dep_window_low + timedelta(minutes=max(0.0, t_med - t_spread))
                 arr_window_high = dep_window_high + timedelta(minutes=t_med + t_spread)
         else:
-            predicted_dep = next_dep
-            confidence = 0.5
-            status = "scheduled"
+            # A timetable alone supports no prediction, so none is dressed up as one.
+            predicted_dep = None
+            confidence = None
+            status = "scheduled" if next_dep else "no_timetable"
 
         return {
             "service_id": route.id,
@@ -254,11 +328,17 @@ class TransitAgent:
                 if arr_window_low and arr_window_high else None
             ),
             "window_label": window_label,
-            "delay_minutes": round(float(med_delay), 1) if med_delay is not None else None,
-            "delay_std_minutes": round(float(std_delay), 1) if std_delay is not None else None,
-            "confidence": round(float(confidence), 2),
-            "reliability_score": round(float(operator.reliability_score), 2),
+            "delay_minutes": round(float(med_delay), 1) if enough else None,
+            "delay_std_minutes": round(float(std_delay), 1) if enough else None,
+            "confidence": round(float(confidence), 2) if confidence is not None else None,
+            "reliability_score": self._score(operator),
             "status": status,
+            "evidence_status": ("observed" if enough else "insufficient" if count else "timetable_only"),
+            "data_class": schedule.data_class if schedule else route.data_class,
+            "timetable": {
+                "source_ref": schedule.source_ref, "verification_status": schedule.verification_status,
+                "as_of": schedule.observed_at.date().isoformat() if schedule.observed_at else None,
+            } if schedule else None,
             "availability_probability": None,
             # Reliability metadata — the evidence behind the numbers above.
             "reliability": self._reliability_meta(
@@ -300,7 +380,9 @@ class TransitAgent:
             "delay_std_minutes": None,
             "frequency_minutes": freq_minutes,
             "confidence": round(prob, 2),
-            "reliability_score": round(float(operator.reliability_score), 2),
+            "reliability_score": self._score(operator),
+            "evidence_status": "assumed_frequency",
+            "data_class": route.data_class,
             "status": "available",
             "availability_probability": round(prob, 2),
             "reliability": self._reliability_meta(
@@ -313,6 +395,11 @@ class TransitAgent:
         }
 
     @staticmethod
+    def _score(operator):
+        """None when nobody has assessed this operator."""
+        return None if operator.reliability_score is None else round(float(operator.reliability_score), 2)
+
+    @staticmethod
     def _reliability_meta(sample_count, last_observed, operator, note=None,
                           lookback_days=None):
         """
@@ -323,7 +410,7 @@ class TransitAgent:
         freshness_hours = None
         if last_observed is not None:
             freshness_hours = round(
-                (datetime.now() - last_observed).total_seconds() / 3600.0, 1
+                (now_ist() - last_observed).total_seconds() / 3600.0, 1
             )
         return {
             "sample_count": sample_count,
@@ -333,7 +420,7 @@ class TransitAgent:
             "lookback_days": lookback_days,
             "stale": (freshness_hours is not None and freshness_hours > 48),
             "operator_verified": bool(operator.is_verified),
-            "operator_reliability": round(float(operator.reliability_score), 2),
+            "operator_reliability": TransitAgent._score(operator),
             "note": note,
         }
 
@@ -368,13 +455,25 @@ class TransitAgent:
                 "summary": summary,
             }
 
-        semi = [s for s in services if s["route_type"] == "semi_scheduled"]
+        timetabled = [s for s in services if s["route_type"] == "scheduled" and s.get("scheduled_departure")]
+        if timetabled:
+            best = min(timetabled, key=lambda s: s["scheduled_departure"])
+            when = datetime.fromisoformat(best["scheduled_departure"])
+            seen = best["reliability"]["sample_count"] or 0
+            return {
+                "service_id": best["service_id"], "service_name": best["service_name"],
+                "kind": "timetable_only", "window_label": None, "confidence": None,
+                "summary": (f"{best['service_name']} is timetabled for {when:%H:%M on %d %b}. "
+                            f"Only {seen} trip(s) observed so far, so no arrival prediction is given."),
+            }
+
+        semi = [s for s in services if s.get("availability_probability") is not None]
         if semi:
             best = max(semi, key=lambda s: s.get("availability_probability") or 0.0)
             prob_pct = int(round((best.get("availability_probability") or 0.0) * 100))
             summary = (
                 f"{best['service_name']}: ~{prob_pct}% chance one is available "
-                f"within 20 min (estimate, not live tracking)."
+                f"within 20 min ({best['reliability']['note'] or 'estimate, not live tracking.'})"
             )
             return {
                 "service_id": best["service_id"],

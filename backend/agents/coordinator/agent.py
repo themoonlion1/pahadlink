@@ -1,6 +1,7 @@
 from datetime import datetime
 from sqlalchemy.orm import Session
 from backend import models
+from backend.provenance import now_ist, visible
 from backend.agents.mobility import MobilityAgent
 from backend.agents.hazard import HazardAgent
 from backend.agents.assistance import AssistanceAgent
@@ -25,7 +26,7 @@ class CoordinatorAgent:
     def _find_alternative_route(self, origin, destination, current_risk_score):
         alternatives = self.db.query(models.Route).filter_by(
             origin=origin, destination=destination
-        ).all()
+        ).filter(visible(models.Route)).all()
         best_alt = None
         best_score = current_risk_score
         for alt_route in alternatives:
@@ -43,6 +44,7 @@ class CoordinatorAgent:
                 "risk_score": best_score,
                 "terrain_type": best_alt.terrain_type,
                 "distance_km": best_alt.distance_km,
+                "variant": best_alt.variant,
             }
         return None
 
@@ -51,8 +53,7 @@ class CoordinatorAgent:
         Main entry point for a journey query.
         """
         if target_time is None:
-            tomorrow = datetime.now().replace(hour=8, minute=0, second=0, microsecond=0)
-            target_time = tomorrow
+            target_time = now_ist()
 
         mobility_result = self.mobility_agent.get_recommendation(origin, destination, target_time)
 
@@ -64,7 +65,7 @@ class CoordinatorAgent:
 
         route = self.hazard_agent.get_route(origin, destination)
         # Persist the primary assessment once (audit trail + segment write-back).
-        hazard_result = self.hazard_agent.compute_risk_score(route, persist=True)
+        hazard_result = self.hazard_agent.compute_risk_score(route, persist=True, when=target_time)
 
         # Transit intelligence: the train/flight-style board for this corridor.
         transit_board = self.transit_agent.get_transit_board(origin, destination, target_time)
@@ -94,14 +95,20 @@ class CoordinatorAgent:
         hazard_score = hazard.get("risk_score", 0)
         recommended_window = mobility.get("recommended_window_tomorrow")
 
-        if hazard_score >= 70:
+        if hazard.get("status") == "Insufficient data":
+            missing = ", ".join(hazard["evidence"]["missing"])
+            risk_advice = f"❔ Not enough current data to judge the road (missing or stale: {missing})."
+        elif hazard_score >= 70:
             risk_advice = "⚠️ Travel is NOT recommended due to high risk."
         elif hazard_score >= 40:
             risk_advice = "⚠️ Travel with caution. Consider delaying or taking an alternative route."
         else:
-            risk_advice = "✅ Route seems safe for travel."
+            # Never "safe": the most the data can show is that nothing was detected.
+            risk_advice = "No high-severity hazard is detected in the available data. Check locally before leaving."
 
-        if mobility_level == "High":
+        if mobility_level == "Unknown":
+            mobility_advice = "No vehicle-availability data has been collected for this corridor yet."
+        elif mobility_level == "High":
             mobility_advice = "Vehicle availability is high."
         elif mobility_level == "Moderate":
             mobility_advice = "Vehicle availability is moderate; you may need to wait."
@@ -123,7 +130,8 @@ class CoordinatorAgent:
         if alternative:
             advice += (
                 f" Consider alternative: {alternative['origin']} → {alternative['destination']} "
-                f"via {alternative['terrain_type']} (risk {alternative['risk_score']})."
+                f"{alternative.get('variant') or 'via ' + (alternative['terrain_type'] or 'other road')} "
+                f"(risk {alternative['risk_score']})."
             )
 
         return advice

@@ -1,0 +1,9 @@
+# A check on a listed provider: were they available, how long did they take
+# Lines starting with # are ignored. Times are IST. * = required
+#   provider_ref*: id from: python -m scripts.ingest visit-list (or the OpenStreetMap link)
+#   observed_at*: YYYY-MM-DD HH:MM
+#   available*: yes | no
+#   observer_code*: text
+#   response_minutes: number 0-1440
+#   note: text
+provider_ref,observed_at,available,observer_code,response_minutes,note

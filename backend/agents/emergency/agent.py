@@ -5,6 +5,12 @@ from backend import models
 from backend.agents.emergency.crash_detector import CrashDetector
 from backend.agents.emergency.alert_manager import AlertManager
 
+EXPERIMENTAL = {
+    "experimental": True, "notified": False,
+    "notice": "Experimental detection, not field-validated. Nobody has been contacted; call 112.",
+}
+
+
 class EmergencyAgent:
     def __init__(self, db: Session):
         self.db = db
@@ -36,6 +42,8 @@ class EmergencyAgent:
             "status": status,
             "description": description,
             "sensor_data": sensor_data,
+            # Thresholds have never been tested against real crashes or real mountain roads.
+            **EXPERIMENTAL,
         }
 
     def respond_to_event(self, event_id: int, action: str):
@@ -53,4 +61,4 @@ class EmergencyAgent:
             return {"success": False, "message": "Invalid action"}
 
         self.db.commit()
-        return {"success": True, "event_id": event.id, "new_status": event.status}
+        return {"success": True, "event_id": event.id, "new_status": event.status, **EXPERIMENTAL}

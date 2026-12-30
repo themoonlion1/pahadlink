@@ -1,0 +1,13 @@
+# Something a traveller or resident saw
+# Lines starting with # are ignored. Times are IST. * = required
+#   observed_at*: YYYY-MM-DD HH:MM
+#   origin*: text
+#   destination*: text
+#   report_type*: landslide | road_blocked | flooding | fog | snow | accident | no_service | bus_seen | taxi_seen | other
+#   description*: text
+#   observer_code*: text
+#   severity: whole number 1-5
+#   place: text
+#   latitude: number 28.5-31.0
+#   longitude: number 78.5-81.5
+observed_at,origin,destination,report_type,description,observer_code,severity,place,latitude,longitude

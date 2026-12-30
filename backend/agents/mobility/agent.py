@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 from backend import models
+from backend.provenance import now_ist, visible
 
 class MobilityAgent:
     """
@@ -15,7 +16,7 @@ class MobilityAgent:
         """Find a route by origin and destination."""
         return self.db.query(models.Route).filter_by(
             origin=origin, destination=destination
-        ).first()
+        ).filter(visible(models.Route)).order_by(models.Route.id).first()
 
     def get_availability(self, route_id: int, target_time: datetime):
         """
@@ -62,7 +63,7 @@ class MobilityAgent:
         Higher score = better chance of getting a ride.
         """
         if availability is None:
-            return 0
+            return None        # no data is not the same thing as no vehicles
 
         avail = availability["available_vehicles"]
         demand = availability["demand_level"]
@@ -78,7 +79,7 @@ class MobilityAgent:
         Find the best 2-hour departure window for the next day.
         We'll look at all hours and return the window with highest availability/demand ratio.
         """
-        tomorrow = datetime.now() + timedelta(days=1)
+        tomorrow = now_ist() + timedelta(days=1)
         day_of_week = tomorrow.weekday()
 
         rows = self.db.query(models.VehicleAvailability).filter_by(
@@ -121,7 +122,9 @@ class MobilityAgent:
         window = self.recommend_departure_window(route.id)
 
         # Map score to a descriptive level
-        if score >= 70:
+        if score is None:
+            level = "Unknown"
+        elif score >= 70:
             level = "High"
         elif score >= 40:
             level = "Moderate"

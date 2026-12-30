@@ -1,0 +1,12 @@
+# Historical landslides from a dataset you are permitted to reuse
+# Lines starting with # are ignored. Times are IST. * = required
+#   event_date*: YYYY-MM-DD
+#   latitude*: number 28.5-31.0
+#   longitude*: number 78.5-81.5
+#   document_ref*: text
+#   reuse_permitted*: yes | no
+#   location_accuracy_km: number 0-50
+#   district: Almora | Bageshwar | Champawat | Nainital | Pithoragarh | Udham Singh Nagar
+#   trigger: text
+#   description: text
+event_date,latitude,longitude,document_ref,reuse_permitted,location_accuracy_km,district,trigger,description

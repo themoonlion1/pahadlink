@@ -1,6 +1,7 @@
 import random
 import math
-from backend.database import SessionLocal
+from backend.database import SessionLocal, engine, require_local_database
+from backend.migrate_real_data import classify_legacy
 from backend import models
 from backend import pilot_corridor as pilot
 
@@ -54,7 +55,8 @@ SERVICE_TYPES = [
 ]
 
 def generate_segments(db):
-    routes = db.query(models.Route).all()
+    routes = db.query(models.Route).filter(
+        models.Route.dataset.is_distinct_from("pilot")).all()
     # PILOT corridor segments are REAL (see backend/define_real_segments.py);
     # never let the random generator touch them.
     pilot_ids = {
@@ -123,7 +125,8 @@ def generate_segments(db):
 
 def generate_service_providers(db, count=50):
     print(f"Adding {count} service providers...")
-    existing_count = db.query(models.ServiceProvider).count()
+    existing_count = db.query(models.ServiceProvider).filter(
+        models.ServiceProvider.dataset.is_distinct_from("pilot")).count()
     if existing_count > 0:
         print(f"Already have {existing_count} providers, skipping.")
         return
@@ -177,7 +180,7 @@ def ensure_story_providers(db):
         for service_type in CRITICAL_SERVICE_TYPES:
             nearby_exists = db.query(models.ServiceProvider).filter_by(
                 service_type=service_type
-            ).all()
+            ).filter(models.ServiceProvider.dataset.is_distinct_from("pilot")).all()
             close_enough = any(
                 _haversine(lat, lon, p.latitude, p.longitude) <= 15.0
                 for p in nearby_exists
@@ -222,7 +225,8 @@ def ensure_story_alternative_route(db):
     and as of this check, zero such duplicate pairs exist anywhere in the seeded data.
     """
     origin, destination = "Almora", "Dwarahat"
-    existing = db.query(models.Route).filter_by(origin=origin, destination=destination).all()
+    existing = db.query(models.Route).filter_by(origin=origin, destination=destination).filter(
+        models.Route.dataset.is_distinct_from("pilot")).all()
     if len(existing) >= 2:
         return
     primary = existing[0] if existing else None
@@ -241,11 +245,13 @@ def ensure_story_alternative_route(db):
 
 
 def main():
+    require_local_database()
     db = SessionLocal()
     generate_segments(db)
     generate_service_providers(db)
     ensure_story_providers(db)
     ensure_story_alternative_route(db)
+    classify_legacy(engine)   # label everything above as synthetic demo data
     print("V1 data generation complete.")
     print(f"Route segments: {db.query(models.RouteSegment).count()}")
     print(f"Service providers: {db.query(models.ServiceProvider).count()}")

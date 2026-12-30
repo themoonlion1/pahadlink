@@ -1,6 +1,4 @@
 import os
-import joblib
-import pandas as pd
 
 
 class HazardPredictor:
@@ -24,6 +22,7 @@ class HazardPredictor:
     def _load_model(self):
         if os.path.exists(self.model_path):
             try:
+                import joblib       # imported late: the hosted beta has no model and no scikit-learn
                 self.model = joblib.load(self.model_path)
             except Exception:
                 self.model = None
@@ -33,6 +32,7 @@ class HazardPredictor:
         if self.model is None:
             return None
 
+        import pandas as pd
         df = pd.DataFrame([features])
         # Align columns to what the model was trained on (guards against dict-order
         # or missing/extra keys), when the model records its feature names.

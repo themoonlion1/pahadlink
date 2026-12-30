@@ -1,12 +1,39 @@
+import os
+
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from backend.database import Base
 from backend import models
 
+# Optional: run the same suite against Postgres, which enforces foreign keys and types that
+# SQLite ignores. Tests empty this database, so only a local one named *_test is accepted.
+POSTGRES = os.environ.get("PAHADLINK_TEST_POSTGRES")
+
+
+@pytest.fixture(scope="session")
+def postgres_engine():
+    url = make_url(POSTGRES)
+    if url.host not in ("localhost", "127.0.0.1") or not url.database.endswith("_test"):
+        pytest.exit("PAHADLINK_TEST_POSTGRES must be a local database whose name ends in _test", 2)
+    engine = create_engine(url.set(drivername="postgresql+psycopg"))
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    yield engine
+    engine.dispose()
+
+
 @pytest.fixture(scope="function")
-def db_session():
+def db_engine(request):
+    if POSTGRES:
+        engine = request.getfixturevalue("postgres_engine")
+        with engine.begin() as conn:
+            names = ", ".join(t.name for t in Base.metadata.sorted_tables)
+            conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+        yield engine
+        return
     # StaticPool (not the default pool) is required here: FastAPI/Starlette runs
     # synchronous endpoints in a threadpool, and SQLite's :memory: database is
     # otherwise scoped per-connection — a different thread would silently get a
@@ -17,15 +44,21 @@ def db_session():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    db = TestingSessionLocal()
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture(scope="function")
+def db_session(db_engine):
+    db = sessionmaker(autocommit=False, autoflush=False, bind=db_engine)()
     yield db
     db.close()
+
 
 @pytest.fixture(scope="function")
 def client(db_session):
     """
-    A TestClient wired to the same in-memory db_session used by other tests, via
+    A TestClient wired to the same db_session used by other tests, via
     FastAPI's dependency override — so API tests don't touch the real pahadlink.db
     file and each test starts from a clean, empty database.
     """

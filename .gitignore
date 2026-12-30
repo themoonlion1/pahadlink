@@ -11,6 +11,10 @@ env/
 *.db
 *.sqlite3
 
+# Import cache and database backups (generated)
+backend/cache/
+backend/backups/
+
 # Logs
 *.log
 emergency_alerts.log
@@ -29,3 +33,5 @@ backend/ml/hazard_model.pkl
 # IDE
 .vscode/
 .idea/
+# Filled-in field collection files (may contain operators' phone numbers)
+data/field/

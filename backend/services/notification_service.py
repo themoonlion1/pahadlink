@@ -10,7 +10,7 @@ def send_alert(event_id: int, confidence: float, location: str = "Unknown", user
     In a real system, this would send SMS/push notifications.
     """
     message = (
-        f"🚨 EMERGENCY ALERT\n"
+        f"🚨 SIMULATED EMERGENCY ALERT (written to a local log; nobody was contacted)\n"
         f"Event ID: {event_id}\n"
         f"Confidence: {confidence}\n"
         f"Location: {location}\n"

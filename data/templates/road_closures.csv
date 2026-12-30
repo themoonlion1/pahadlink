@@ -1,0 +1,16 @@
+# A closure from an official notice, or seen in the field
+# Lines starting with # are ignored. Times are IST. * = required
+#   road_name*: text
+#   district*: Almora | Bageshwar | Champawat | Nainital | Pithoragarh | Udham Singh Nagar
+#   status*: closed | partial | open
+#   closed_at*: YYYY-MM-DD HH:MM
+#   observer_code*: text
+#   road_type: NH | SH | MDR | ODR | VR
+#   km_text: text
+#   latitude: number 28.5-31.0
+#   longitude: number 78.5-81.5
+#   opened_at: YYYY-MM-DD HH:MM
+#   reason: text
+#   issuing_authority: text
+#   document_ref: text
+road_name,district,status,closed_at,observer_code,road_type,km_text,latitude,longitude,opened_at,reason,issuing_authority,document_ref

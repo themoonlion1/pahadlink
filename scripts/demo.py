@@ -3,6 +3,9 @@ Walks through the PahadLink demonstration scenario end-to-end by calling the liv
 API. Start the backend first (uvicorn backend.main:app --reload), then run:
 
     python scripts/demo.py
+
+The scenario was written for the invented demo dataset. To see it as designed, start the
+backend with PAHADLINK_DATA_MODE=demo; against pilot data it will show gaps as "Unknown".
 """
 import requests
 from datetime import datetime, timedelta

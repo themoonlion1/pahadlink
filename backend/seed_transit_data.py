@@ -1,6 +1,7 @@
 import random
 from datetime import datetime, timedelta, time
-from backend.database import SessionLocal
+from backend.database import SessionLocal, engine, require_local_database
+from backend.migrate_real_data import classify_legacy
 from backend import models
 
 # Reuse coordinates for key towns (subset)
@@ -15,7 +16,8 @@ def clear_transit_data(db):
     for table in [models.TransitObservation, models.TransitPrediction, models.TransitTrip,
                   models.TransitSchedule, models.TransitVehicle, models.TransitStop,
                   models.TransitRoute, models.TransitOperator]:
-        db.query(table).delete()
+        # Only this seeder's own output: imported timetables and field observations survive.
+        db.query(table).filter(table.dataset.is_distinct_from("pilot")).delete()
     db.commit()
 
 def seed_operators(db):
@@ -232,6 +234,7 @@ def seed_trips_and_observations(db, schedules, bus_route, taxi_route):
     db.commit()
 
 def main():
+    require_local_database()
     db = SessionLocal()
     clear_transit_data(db)
     operators = seed_operators(db)
@@ -241,6 +244,7 @@ def main():
     vehicles = seed_vehicles(db, operators)
     schedules = seed_schedules(db, bus_route, taxi_route, vehicles)
     seed_trips_and_observations(db, schedules, bus_route, taxi_route)
+    classify_legacy(engine)   # label everything above as synthetic demo data
     print("Transit data seeding complete.")
     print(f"Operators: {db.query(models.TransitOperator).count()}")
     print(f"Routes: {db.query(models.TransitRoute).count()}")

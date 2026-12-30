@@ -1,0 +1,12 @@
+# Scheduled departures copied from a depot notice or a timetable you are authorised to use
+# Lines starting with # are ignored. Times are IST. * = required
+#   operator*: text
+#   origin*: text
+#   destination*: text
+#   days*: daily, or Mon;Wed;Fri
+#   departure_time*: HH:MM (24 h)
+#   document_ref*: text
+#   document_date*: YYYY-MM-DD
+#   service_name: text
+#   checked_at_stand_on: YYYY-MM-DD
+operator,origin,destination,days,departure_time,document_ref,document_date,service_name,checked_at_stand_on

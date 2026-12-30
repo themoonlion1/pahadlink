@@ -30,6 +30,14 @@ except Exception:
     st.error("Backend is offline ❌ – please start the FastAPI server.")
     st.stop()
 
+try:
+    if requests.get(f"{API_BASE}/api/data/status", timeout=5).json()["mode"] == "demo":
+        st.warning("DEMO DATA — invented for demonstration. Do not travel on it.")
+except Exception:
+    pass
+st.caption("Weather: Open-Meteo.com (CC BY 4.0) · Roads and places: © OpenStreetMap contributors (ODbL) · "
+           "Warnings: NDMA SACHET · Closures: PWD Uttarakhand")
+
 # ====================== Helper Functions ======================
 @st.cache_data(ttl=60)
 def get_available_routes():
@@ -37,7 +45,7 @@ def get_available_routes():
         resp = requests.get(API_ROUTES, timeout=5)
         if resp.status_code == 200:
             data = resp.json()["routes"]
-            return [f"{r['origin']} → {r['destination']}" for r in data]
+            return list(dict.fromkeys(f"{r['origin']} → {r['destination']}" for r in data))
     except Exception:
         pass
     return []
@@ -137,7 +145,8 @@ with tab_go:
                     st.markdown("### 🚐 Mobility")
                     mobility = data["mobility"]
                     st.metric("Availability Level", mobility["availability_level"])
-                    st.metric("Mobility Score", mobility["mobility_score"])
+                    score = mobility["mobility_score"]
+                    st.metric("Mobility Score", "no data" if score is None else score)
                     st.write(f"Avg available vehicles: {mobility['available_vehicles_avg']}")
                     st.write(f"Avg demand level: {mobility['demand_level_avg']}")
                     st.write(f"Recommended window tomorrow: {mobility['recommended_window_tomorrow']}")
@@ -162,10 +171,12 @@ with tab_go:
                         rel = svc.get("reliability", {}) or {}
                         if svc.get("route_type") == "scheduled":
                             label = svc.get("window_label") or "—"
-                            conf = int(round(svc.get("confidence", 0) * 100))
+                            conf = svc.get("confidence")
                             header = (
                                 f"**{svc['service_name']}** ({svc['operator']}) — "
-                                f"expected **{label}**, confidence {conf}%"
+                                + (f"expected **{label}**, confidence {round(conf * 100)}%" if conf is not None
+                                   else f"timetabled **{(svc.get('scheduled_departure') or '—')[11:16]}**, "
+                                        "too few observed trips to predict")
                             )
                             st.markdown(header)
                             detail = []
@@ -183,13 +194,17 @@ with tab_go:
                             detail.append("✔ verified operator" if rel.get("operator_verified") else "unverified operator")
                             st.caption(" · ".join(detail))
                         else:
-                            prob = int(round((svc.get("availability_probability") or 0) * 100))
+                            prob = svc.get("availability_probability")
                             st.markdown(
                                 f"**{svc['service_name']}** ({svc['operator']}) — "
-                                f"~**{prob}%** chance available within 20 min"
+                                + (f"~**{round(prob * 100)}%** chance available within 20 min" if prob is not None
+                                   else "not enough observations for an estimate")
                             )
                             note = rel.get("note")
                             st.caption(note if note else "Estimate, not live tracking.")
+
+                elif transit and transit.get("data_gap"):
+                    st.info(transit["data_gap"])
 
                 # -------- Segment-level risk ("where is the danger") --------
                 segments = hazard.get("segments") or []
@@ -265,7 +280,8 @@ with tab_know:
                                 color = "green"
                             popup = f"{r['origin']} → {r['destination']} Risk: {r['risk_score']}"
                             folium.PolyLine(
-                                locations=[r["origin_coords"], r["dest_coords"]],
+                                locations=[p for s in r.get("segments") or [] for p in s.get("line") or []]
+                                or [r["origin_coords"], r["dest_coords"]],
                                 color=color,
                                 weight=3,
                                 opacity=0.7,
@@ -310,15 +326,20 @@ with tab_help:
                 if resp.status_code == 200:
                     result = resp.json()
                     if result.get("success"):
-                        st.success("Help request created!")
+                        st.success("Help request saved.")
+                        st.error(f"{result['contact_note']} "
+                                 + " · ".join(f"{n['name']}: {n['number']}" for n in result["emergency_numbers"]))
                         if result.get("matched_provider"):
                             provider = result["matched_provider"]
-                            st.markdown("### 🛠️ Matched Provider")
+                            st.markdown("### 🛠️ Nearest Listed Provider")
                             st.write(f"**Name:** {provider['name']}")
                             st.write(f"**Service Type:** {provider['service_type']}")
                             st.write(f"**Distance:** {provider['distance_km']} km")
-                            st.write(f"**Trust Score:** {provider['trust_score']:.2f}")
-                            st.write(f"**Phone:** {provider['phone']}")
+                            trust = provider["trust_score"]
+                            st.write(f"**Trust Score:** {'not assessed' if trust is None else f'{trust:.2f}'}")
+                            st.write(f"**Phone:** {provider['phone'] or 'not listed'}")
+                            if not provider["is_verified"]:
+                                st.caption("This listing has not been checked by PahadLink.")
                         else:
                             st.info("No nearby provider found, but your request has been saved.")
                     else:
@@ -330,8 +351,8 @@ with tab_help:
 
     # Emergency section
     st.markdown("---")
-    st.subheader("🚨 Emergency Alert")
-    st.write("If this is a life-threatening emergency, use the emergency detection feature.")
+    st.subheader("🚨 Crash Detection (experimental)")
+    st.write("In a real emergency call 112 or 108. This is a simulation with unvalidated thresholds and contacts nobody.")
 
     if "pending_event_id" not in st.session_state:
         st.session_state.pending_event_id = None

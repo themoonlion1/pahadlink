@@ -1,0 +1,13 @@
+# One wait at a shared-taxi stand
+# Lines starting with # are ignored. Times are IST. * = required
+#   observed_at*: YYYY-MM-DD HH:MM
+#   origin*: text
+#   destination*: text
+#   stand*: text
+#   departed*: yes | no
+#   observer_code*: text
+#   vehicles_waiting: whole number 0-200
+#   wait_minutes: number 0-600
+#   fare_inr: number 0-10000
+#   operator: text
+observed_at,origin,destination,stand,departed,observer_code,vehicles_waiting,wait_minutes,fare_inr,operator

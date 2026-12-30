@@ -19,7 +19,7 @@ class AlertManager:
         elapsed = (datetime.utcnow() - event.timestamp).total_seconds()
         if elapsed >= threshold_seconds:
             event.status = "escalated"
-            event.description = "No user response, escalated to emergency contacts"
+            event.description = "No user response. Simulated escalation: nobody has been contacted."
             self.db.commit()
             location = "Unknown"
             if event.route_id:

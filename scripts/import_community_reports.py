@@ -44,11 +44,17 @@ friendly questions. Recognised keywords:
     detail / note / comment / desc -> free-text detail (-> description)
     contact / name / phone / who    -> anonymous user_id hash ONLY
 
+The bundled sample file holds made-up reports, so it is loaded as DEMO data. Any other file is
+treated as real field data and attached to the imported (pilot) corridor. Rows whose timestamp
+is unreadable or ambiguous are rejected, never given an invented time. For corridors other
+than Almora - Dwarahat use: python -m scripts.ingest csv community_reports <file>
+
 Idempotent: a report is skipped if a community_report row with the same
 (user_id, created_at, description) already exists.
 
 Run:  python scripts/import_community_reports.py [path/to/export.csv]
 """
+import argparse
 import csv
 import hashlib
 import os
@@ -58,9 +64,10 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from backend.database import SessionLocal          # noqa: E402
+from backend.database import SessionLocal, require_local_database          # noqa: E402
 from backend import models                          # noqa: E402
 from backend import pilot_corridor as pilot         # noqa: E402
+from backend.provenance import DEMO, PILOT, REPORTED, SYNTHETIC, UNVERIFIED, now_ist  # noqa: E402
 
 DEFAULT_CSV = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -103,13 +110,17 @@ def _match_header(headers, *keywords, exclude=()):
 
 
 def _parse_ts(text):
+    """None when unreadable, or when 05/08/2026 could be either 5 August or 8 May."""
     text = (text or "").strip()
+    slashed = re.match(r"(\d{1,2})/(\d{1,2})/", text)
+    if slashed and slashed[1] != slashed[2] and max(int(slashed[1]), int(slashed[2])) <= 12:
+        return None
     for fmt in _TS_FORMATS:
         try:
             return datetime.strptime(text, fmt)
         except ValueError:
             continue
-    return datetime.utcnow()
+    return None
 
 
 def _classify(observation, detail):
@@ -134,17 +145,32 @@ def _anon_user_id(contact):
     return int(digest[:8], 16) % 1_000_000  # 0..999999, deterministic, non-reversible
 
 
-def _resolve_routes(db):
-    """Return (fwd_route, rev_route_or_None). fwd = Almora->Dwarahat primary."""
-    fwd = db.query(models.Route).filter_by(
-        origin=pilot.PILOT_ORIGIN, destination=pilot.PILOT_DESTINATION).all()
-    rev = db.query(models.Route).filter_by(
-        origin=pilot.PILOT_DESTINATION, destination=pilot.PILOT_ORIGIN).all()
-    if not fwd:
-        raise SystemExit(f"No {pilot.PILOT_ORIGIN}->{pilot.PILOT_DESTINATION} route; seed the DB first.")
-    pick = lambda rs: (next((r for r in rs if (r.terrain_type or "") == "mountain"), None)
-                       or (min(rs, key=lambda r: r.id) if rs else None))
-    return pick(fwd), pick(rev)
+def _resolve_routes(db, dataset):
+    """Main road in each direction within one dataset: (fwd, rev_or_None)."""
+    def main_road(origin, destination):
+        rows = db.query(models.Route).filter_by(
+            origin=origin, destination=destination, dataset=dataset).order_by(models.Route.id).all()
+        return next((r for r in rows if r.terrain_type == "mountain"), rows[0] if rows else None)
+
+    fwd = main_road(pilot.PILOT_ORIGIN, pilot.PILOT_DESTINATION)
+    if fwd is None:
+        raise SystemExit(f"No {dataset} route {pilot.PILOT_ORIGIN}->{pilot.PILOT_DESTINATION}. "
+                         "Run: python -m scripts.ingest setup")
+    return fwd, main_road(pilot.PILOT_DESTINATION, pilot.PILOT_ORIGIN)
+
+
+def _segment_at(db, route_id, location_text):
+    """Segment holding a mapped place named in the text, or None (route-level report)."""
+    loc = _norm(location_text)
+    for link, place in db.query(models.RoutePlace, models.Place).join(
+            models.Place, models.Place.id == models.RoutePlace.place_id).filter(
+            models.RoutePlace.route_id == route_id):
+        if re.search(rf"\b{re.escape(place.name.lower())}\b", loc):
+            seg = db.query(models.RouteSegment).filter(
+                models.RouteSegment.route_id == route_id, models.RouteSegment.start_km <= link.km
+            ).order_by(models.RouteSegment.start_km.desc()).first()
+            return seg.id if seg else None
+    return None
 
 
 def _nearest_segment_id(db, route_id, location_text):
@@ -174,9 +200,12 @@ def main(csv_path=None):
     if not os.path.exists(csv_path):
         raise SystemExit(f"CSV not found: {csv_path}")
 
+    dataset = DEMO if os.path.abspath(csv_path) == DEFAULT_CSV else PILOT
+    if dataset == DEMO:
+        require_local_database()
     db = SessionLocal()
     try:
-        fwd, rev = _resolve_routes(db)
+        fwd, rev = _resolve_routes(db, dataset)
 
         with open(csv_path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
@@ -191,8 +220,8 @@ def main(csv_path=None):
             col_who  = _match_header(headers, "contact", "phone", "name", "who")
             rows = list(reader)
 
-        inserted = skipped = 0
-        for row in rows:
+        inserted = skipped = rejected = 0
+        for line, row in enumerate(rows, start=2):
             observation = (row.get(col_obs, "") if col_obs else "").strip()
             detail      = (row.get(col_desc, "") if col_desc else "").strip()
             location    = (row.get(col_loc, "") if col_loc else "").strip()
@@ -202,6 +231,10 @@ def main(csv_path=None):
                 continue  # empty submission
 
             created_at = _parse_ts(row.get(col_ts, "") if col_ts else "")
+            if created_at is None or created_at > now_ist():
+                rejected += 1
+                print(f"  row {line}: timestamp unreadable, ambiguous or in the future; use YYYY-MM-DD HH:MM")
+                continue
             report_type = _classify(observation, detail)
             severity = _parse_severity(row.get(col_sev, "") if col_sev else "")
             user_id = _anon_user_id(row.get(col_who, "") if col_who else "")
@@ -213,7 +246,9 @@ def main(csv_path=None):
                                     direction.find(pilot.PILOT_DESTINATION.lower())):
                 route = rev  # "...towards Almora"
 
-            segment_id = _nearest_segment_id(db, route.id, location)
+            # The demo road is a rough sketch with no mapped places, hence the anchor lookup.
+            locate = _segment_at if dataset == PILOT else _nearest_segment_id
+            segment_id = locate(db, route.id, location)
 
             # deterministic description so re-imports dedupe cleanly
             parts = []
@@ -223,10 +258,12 @@ def main(csv_path=None):
             if detail:      parts.append(f"| {detail}")
             description = " ".join(parts).strip()
 
-            exists = db.query(models.CommunityReport).filter_by(
-                user_id=user_id, created_at=created_at, description=description,
-                source=pilot.SOURCE_COMMUNITY).first()
-            if exists:
+            # Compared here, not in SQL: SQLite stores datetimes as text, and rows written by the
+            # stdlib importer lack the ".000000" that SQLAlchemy would search for.
+            same = db.query(models.CommunityReport).filter_by(
+                user_id=user_id, description=description,
+                source=pilot.SOURCE_COMMUNITY, dataset=dataset).all()
+            if any(r.created_at == created_at for r in same):
                 skipped += 1
                 continue
 
@@ -240,17 +277,23 @@ def main(csv_path=None):
                 confidence=0.5,                    # single unverified report
                 source=pilot.SOURCE_COMMUNITY,
                 verified_count=0,
+                created_at=created_at, updated_at=created_at, observed_at=created_at, imported_at=now_ist(),
+                dataset=dataset, data_class=SYNTHETIC if dataset == DEMO else REPORTED,
+                verification_status=UNVERIFIED,
             ))
             inserted += 1
         db.commit()
 
-        total = db.query(models.CommunityReport).filter_by(source=pilot.SOURCE_COMMUNITY).count()
+        total = db.query(models.CommunityReport).filter_by(
+            source=pilot.SOURCE_COMMUNITY, dataset=dataset).count()
         print(f"Community import from {os.path.basename(csv_path)}:")
-        print(f"  inserted {inserted}, skipped {skipped} duplicate(s).")
-        print(f"  corridor now holds {total} '{pilot.SOURCE_COMMUNITY}' report(s).")
+        print(f"  inserted {inserted}, skipped {skipped} duplicate(s), rejected {rejected}.")
+        print(f"  {dataset} dataset now holds {total} '{pilot.SOURCE_COMMUNITY}' report(s).")
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else None)
+    parser = argparse.ArgumentParser(description="Import a community-report form export (Almora - Dwarahat).")
+    parser.add_argument("csv_path", nargs="?", help="omit to load the bundled sample as demo data")
+    main(parser.parse_args().csv_path)

@@ -75,7 +75,8 @@ def connect(path):
 
 def corridor_route_ids(conn):
     rows = conn.execute(
-        "SELECT id, terrain_type, distance_km FROM routes WHERE origin = ? AND destination = ? ORDER BY id",
+        "SELECT id, terrain_type, distance_km FROM routes WHERE origin = ? AND destination = ?"
+        + demo_only(conn, "routes") + " ORDER BY id",
         (CORRIDOR_ORIGIN, CORRIDOR_DESTINATION),
     ).fetchall()
     return rows
@@ -97,6 +98,12 @@ def report_schedule_days(conn):
     return rows
 
 
+def demo_only(conn, table):
+    """SQL suffix excluding imported/collected rows (databases predating the column have none)."""
+    columns = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+    return " AND dataset IS NOT 'pilot'" if "dataset" in columns else ""
+
+
 def fix_schedule_days(conn, apply_changes):
     """
     Collapse a single-weekday timetable to NULL ("runs daily").
@@ -106,7 +113,7 @@ def fix_schedule_days(conn, apply_changes):
     is left alone, because then the weekday is real information.
     """
     rows = conn.execute(
-        "SELECT DISTINCT day_of_week FROM transit_schedules WHERE status = 'active'"
+        "SELECT DISTINCT day_of_week FROM transit_schedules WHERE status = 'active'" + demo_only(conn, "transit_schedules")
     ).fetchall()
     distinct = [r["day_of_week"] for r in rows]
 
@@ -123,7 +130,7 @@ def fix_schedule_days(conn, apply_changes):
 
     only = int(distinct[0])
     total = conn.execute(
-        "SELECT COUNT(*) AS n FROM transit_schedules WHERE status = 'active'"
+        "SELECT COUNT(*) AS n FROM transit_schedules WHERE status = 'active'" + demo_only(conn, "transit_schedules")
     ).fetchone()["n"]
     print(f"  -> all {total} active schedules claim {WEEKDAY_NAMES[only]}-only; "
           f"this is the seeder artifact")
@@ -131,7 +138,7 @@ def fix_schedule_days(conn, apply_changes):
         print("     (dry run: pass --apply to set day_of_week = NULL)")
         return 0
     conn.execute(
-        "UPDATE transit_schedules SET day_of_week = NULL WHERE status = 'active'"
+        "UPDATE transit_schedules SET day_of_week = NULL WHERE status = 'active'" + demo_only(conn, "transit_schedules")
     )
     conn.commit()
     print(f"     applied: {total} row(s) now run daily")

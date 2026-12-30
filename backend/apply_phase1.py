@@ -16,7 +16,8 @@ And start collecting real data:
 
 Run:  python -m backend.apply_phase1
 """
-from backend.database import SessionLocal
+from backend.database import SessionLocal, engine, require_local_database
+from backend.migrate_real_data import classify_legacy
 from backend import models
 from backend import pilot_corridor as pilot
 from backend import migrate_add_segment_source, define_real_segments, import_real_timetable
@@ -28,7 +29,7 @@ def _corridor_route_ids(db):
          (models.Route.destination == pilot.PILOT_DESTINATION)) |
         ((models.Route.origin == pilot.PILOT_DESTINATION) &
          (models.Route.destination == pilot.PILOT_ORIGIN))
-    ).all()
+    ).filter(models.Route.dataset.is_distinct_from("pilot")).all()
     return [r.id for r in routes]
 
 
@@ -70,6 +71,7 @@ def cleanup_synthetic_corridor_rows():
 
 
 def main():
+    require_local_database()
     print("=== Phase 1 step 1/4: migrate route_segments.source ===")
     migrate_add_segment_source.main()
     print("\n=== Phase 1 step 2/4: define REAL corridor segments ===")
@@ -78,6 +80,7 @@ def main():
     import_real_timetable.main()
     print("\n=== Phase 1 step 4/4: cleanup synthetic corridor weather/incidents ===")
     cleanup_synthetic_corridor_rows()
+    classify_legacy(engine)   # these rows are estimates; keep them in the demo dataset
     print("\nPhase 1 data changes applied. Next:")
     print("  python -m scripts.verify_phase1                    # confirm done-criteria")
     print("  python scripts/poll_open_meteo.py --backfill 14    # real weather history")

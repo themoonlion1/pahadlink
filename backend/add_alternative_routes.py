@@ -1,10 +1,15 @@
-from backend.database import SessionLocal
+from backend.database import SessionLocal, engine, require_local_database
+from backend.migrate_real_data import classify_legacy
 from backend import models
 import random
 
 def add_alternatives():
+    require_local_database()
     db = SessionLocal()
-    high_risk_routes = db.query(models.Route).filter(models.Route.base_hazard_score > 70).all()
+    high_risk_routes = db.query(models.Route).filter(
+        models.Route.base_hazard_score > 70,
+        models.Route.dataset.is_distinct_from("pilot"),   # never invent roads beside real ones
+    ).all()
     added = 0
     for route in high_risk_routes:
         existing_alt = db.query(models.Route).filter_by(
@@ -24,6 +29,7 @@ def add_alternatives():
         added += 1
         print(f"Added alternative for {route.origin} -> {route.destination}")
     db.commit()
+    classify_legacy(engine)
     print(f"Total alternatives added: {added}")
     db.close()
 

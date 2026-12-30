@@ -18,7 +18,7 @@ and re-inserts the real ones onto the primary route.
 
 Run:  python -m backend.define_real_segments
 """
-from backend.database import SessionLocal
+from backend.database import SessionLocal, require_local_database
 from backend import models
 from backend import pilot_corridor as pilot
 
@@ -29,10 +29,12 @@ def corridor_routes(db):
          (models.Route.destination == pilot.PILOT_DESTINATION)) |
         ((models.Route.origin == pilot.PILOT_DESTINATION) &
          (models.Route.destination == pilot.PILOT_ORIGIN))
-    ).all()
+    # Imported OSM corridors share these place names but are owned by backend/ingestion.
+    ).filter(models.Route.dataset.is_distinct_from("pilot")).all()
 
 
 def main():
+    require_local_database()
     db = SessionLocal()
     try:
         routes = corridor_routes(db)

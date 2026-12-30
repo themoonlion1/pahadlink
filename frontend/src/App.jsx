@@ -1,12 +1,13 @@
-import React, { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   Menu, Bell, ArrowLeft, MapPin, CloudRain, Cloud, AlertTriangle, Wifi,
-  Star, Phone, Navigation, Layers, Compass, Wrench, Fuel, BatteryWarning,
+  Phone, Navigation, Wrench, Fuel, BatteryWarning,
   CarFront, HeartPulse, Construction, MessageCircle, ShieldAlert, TrendingUp,
-  Radio, Plus, SlidersHorizontal, RefreshCw, ChevronRight, Locate, Mountain,
+  Radio, Mountain,
   Bus, Home as HomeIcon, Map as MapIcon, Calendar, CircleUserRound,
   ArrowLeftRight, Circle, CheckCircle2, Info, Loader2
 } from "lucide-react";
+import { DataChip, DemoBanner, RouteMap, SegmentList, SourceList } from "./provenance.jsx";
 
 // ---------------------------------------------------------------------------
 // API layer — every call here hits your real FastAPI backend. Nothing in this
@@ -51,8 +52,8 @@ async function apiPost(path, body) {
   });
 }
 
-// Falls back to the pilot corridor's midpoint (Someshwar) if the browser
-// denies/lacks geolocation, and flags the result as approximate when it does.
+// Falls back to Almora town if the browser denies/lacks geolocation. That is a placeholder,
+// not a position: every screen that uses it must say so (see `approximate`).
 function getLocation() {
   const fallback = { lat: 29.5935, lon: 79.6593, approximate: true };
   return new Promise((resolve) => {
@@ -70,7 +71,9 @@ function getLocation() {
 
 function timeAgo(iso) {
   if (!iso) return "";
-  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  // The API sends naive Indian time; without an offset the browser would assume its own zone.
+  const stamp = /(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : `${iso}+05:30`;
+  const mins = Math.round((Date.now() - new Date(stamp).getTime()) / 60000);
   if (mins < 1) return "just now";
   if (mins < 60) return `${mins} min ago`;
   const hrs = Math.round(mins / 60);
@@ -104,31 +107,6 @@ function pickCorridorRisk(rows, from, to) {
   return { ...worst, variant_count: matches.length };
 }
 
-// Where a number came from, in the user's words. Real measurements, community sightings
-// and simulated demo values must never look alike.
-const SOURCE_LABELS = {
-  open_meteo: { text: "measured", tone: "bg-emerald-50 text-emerald-700" },
-  real: { text: "measured", tone: "bg-emerald-50 text-emerald-700" },
-  real_schedule: { text: "timetable", tone: "bg-emerald-50 text-emerald-700" },
-  community_report: { text: "community", tone: "bg-sky-50 text-sky-700" },
-  app_user: { text: "community", tone: "bg-sky-50 text-sky-700" },
-  simulated: { text: "simulated", tone: "bg-amber-50 text-amber-700" },
-  synthetic: { text: "simulated", tone: "bg-amber-50 text-amber-700" },
-};
-
-function ProvenanceChip({ source, ageHours }) {
-  if (!source) return null;
-  const meta = SOURCE_LABELS[source] || { text: source, tone: "bg-slate-100 text-slate-600" };
-  const age =
-    ageHours == null ? null : ageHours < 1 ? "<1h old" : `${Math.round(ageHours)}h old`;
-  return (
-    <span className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${meta.tone}`}>
-      {meta.text}
-      {age && <span className="font-normal opacity-70">· {age}</span>}
-    </span>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Small shared bits
 // ---------------------------------------------------------------------------
@@ -142,8 +120,61 @@ function RiskPill({ level }) {
   };
   return (
     <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${map[level] || "bg-slate-100 text-slate-500"}`}>
-      {level} Risk
+      {map[level] ? `${level} Risk` : level}
     </span>
+  );
+}
+
+function JourneyPicker({ journey, setJourney, routes }) {
+  const origins = [...new Set(routes.map((r) => r.origin))].sort();
+  const destinationsFrom = (o) => [...new Set(routes.filter((r) => r.origin === o).map((r) => r.destination))].sort();
+  const withCurrent = (list, value) => (list.includes(value) ? list : [value, ...list]);
+  const changeOrigin = (from) => {
+    const options = destinationsFrom(from);
+    setJourney({ from, to: options.includes(journey.to) ? journey.to : options[0] });
+  };
+  const box = "w-full text-sm font-bold text-slate-900 bg-transparent py-0.5 -ml-1";
+  return (
+    <div className="flex-1">
+      <div className="flex items-center gap-2 pb-2 mb-2 border-b border-slate-100">
+        <MapPin className="w-4 h-4 text-emerald-500 shrink-0" />
+        <label className="flex-1 text-[11px] text-slate-400">From
+          <select className={box} value={journey.from} onChange={(e) => changeOrigin(e.target.value)}>
+            {withCurrent(origins, journey.from).map((o) => <option key={o}>{o}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="flex items-center gap-2">
+        <MapPin className="w-4 h-4 text-red-500 shrink-0" />
+        <label className="flex-1 text-[11px] text-slate-400">To
+          <select className={box} value={journey.to} onChange={(e) => setJourney({ ...journey, to: e.target.value })}>
+            {withCurrent(destinationsFrom(journey.from), journey.to).map((d) => <option key={d}>{d}</option>)}
+          </select>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function WarningList({ feed }) {
+  if (!feed) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {feed.warnings.map((w) => (
+        <div key={w.id} className="bg-amber-50 border-l-4 border-amber-500 rounded-xl p-3">
+          <p className="text-xs font-bold text-amber-900">{w.event} · {w.severity} <span className="font-normal">({w.districts.join(", ")})</span></p>
+          <p className="text-[11px] text-amber-900 mt-0.5">{w.headline}</p>
+          <p className="text-[10px] text-amber-800 mt-1">{w.sender} · until {clockLabel(w.expires_at)}, {new Date(w.expires_at).toLocaleDateString()}</p>
+        </div>
+      ))}
+      {feed.stale ? (
+        <p className="text-[11px] text-red-700 bg-red-50 rounded-lg px-3 py-2">
+          Official warnings {feed.last_checked ? `were last checked ${timeAgo(feed.last_checked)}` : "have never been checked"}. There may be newer ones.
+        </p>
+      ) : feed.warnings.length === 0 && (
+        <p className="text-[11px] text-slate-500">No official warning in force for these districts (checked {timeAgo(feed.last_checked)}).</p>
+      )}
+    </div>
   );
 }
 
@@ -310,6 +341,7 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
   const [riskData, setRiskData] = useState([]);
   const [routesData, setRoutesData] = useState([]);
   const [connectivity, setConnectivity] = useState(null);
+  const [warnings, setWarnings] = useState(null);
   const [sideError, setSideError] = useState(null);
 
   useEffect(() => {
@@ -337,6 +369,12 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
         if (!cancelled) setWeather(data);
       } catch {
         if (!cancelled) setWeather({ available: false });
+      }
+      try {
+        const data = await apiGet(`/api/warnings?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`);
+        if (!cancelled) setWarnings(data);
+      } catch {
+        if (!cancelled) setWarnings({ warnings: [], stale: true, last_checked: null });
       }
     })();
     return () => { cancelled = true; };
@@ -413,30 +451,15 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
           </div>
         </div>
         <div className="mt-3">
-          <h1 className="text-white text-xl font-bold">Namaste, Arjun 👋</h1>
+          <h1 className="text-white text-xl font-bold">Namaste 👋</h1>
           <p className="text-slate-400 text-sm mt-0.5">Where do you want to go today?</p>
         </div>
       </div>
 
       <div className="px-4 -mt-10">
         <div className="bg-white rounded-2xl shadow-md shadow-slate-200 p-4 flex items-center gap-3">
-          <div className="flex-1">
-            <div className="flex items-center gap-2 pb-2.5 mb-2.5 border-b border-slate-100">
-              <MapPin className="w-4 h-4 text-emerald-500 shrink-0" />
-              <div>
-                <p className="text-[11px] text-slate-400 leading-none mb-1">From</p>
-                <p className="text-sm font-bold text-slate-900 leading-none">{journey.from}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-red-500 shrink-0" />
-              <div>
-                <p className="text-[11px] text-slate-400 leading-none mb-1">To</p>
-                <p className="text-sm font-bold text-slate-900 leading-none">{journey.to}</p>
-              </div>
-            </div>
-          </div>
-          <button onClick={() => setJourney({ from: journey.to, to: journey.from })} className="w-10 h-10 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
+          <JourneyPicker journey={journey} setJourney={setJourney} routes={routesData} />
+          <button onClick={() => setJourney({ from: journey.to, to: journey.from })} aria-label="Swap direction" className="w-10 h-10 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
             <ArrowLeftRight className="w-4 h-4 text-white" />
           </button>
         </div>
@@ -448,20 +471,21 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
         </div>
 
         <div className="mt-5">
-          <SectionHeader title="Live Around You" />
+          <SectionHeader title="On This Road" />
           <div className="grid grid-cols-3 gap-2.5">
             <div className="bg-white rounded-xl p-3 shadow-sm shadow-slate-200">
               <CloudRain className="w-4 h-4 text-sky-500 mb-2" />
               <p className="text-[11px] text-slate-400">Weather</p>
               {weather?.available ? (
                 <>
-                  <p className="text-sm font-bold text-slate-900">{Math.round(weather.temperature_c)}°C</p>
+                  <p className="text-sm font-bold text-slate-900">{weather.temperature_c == null ? "—" : `${Math.round(weather.temperature_c)}°C`}</p>
                   <p className="text-[10px] text-slate-400">
-                    {weather.rainfall_mm > 0 ? `${weather.rainfall_mm.toFixed(1)}mm rain` : weather.snow_flag ? "Snow" : "Clear"}
+                    {weather.rainfall_mm > 0 ? `${weather.rainfall_mm.toFixed(1)}mm rain` : weather.snow_flag ? "Snow" : "No rain indicated"}
                   </p>
+                  {weather.along_route && <p className="text-[10px] text-slate-400">worst point on the road</p>}
                   {/* Never let a simulated or 5-day-old value pass for a live reading. */}
                   <div className="mt-1">
-                    <ProvenanceChip source={weather.source} ageHours={weather.age_hours} />
+                    <DataChip dataClass={weather.data_class} ageHours={weather.age_hours} stale={weather.stale} />
                   </div>
                 </>
               ) : (
@@ -471,7 +495,7 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
                       difference between an empty state and an apparent bug. */}
                   {weather?.how_to_populate && (
                     <p className="text-[9px] text-slate-400 mt-1 leading-tight">
-                      No observations recorded for this corridor yet.
+                      {weather.reason}
                     </p>
                   )}
                 </>
@@ -482,13 +506,16 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
               <p className="text-[11px] text-slate-400">Road Condition</p>
               {currentRisk ? (
                 <>
-                  <p className={`text-sm font-bold leading-tight ${riskLevel === "High" ? "text-red-600" : riskLevel === "Moderate" ? "text-amber-600" : "text-emerald-600"}`}>
+                  <p className={`text-sm font-bold leading-tight ${riskLevel === "High" ? "text-red-600" : riskLevel === "Moderate" ? "text-amber-600" : riskLevel === "Low" ? "text-emerald-600" : "text-slate-600"}`}>
                     {currentRisk.status}
                   </p>
                   <p className="text-[10px] text-slate-400">
                     Score {Math.round(currentRisk.risk_score)}/100
                     {currentRisk.variant_count > 1 && ` · worst of ${currentRisk.variant_count} routes`}
                   </p>
+                  {currentRisk.evidence?.missing.length > 0 && (
+                    <p className="text-[9px] text-amber-700 leading-tight mt-0.5">Not known: {currentRisk.evidence.missing.join(", ")}</p>
+                  )}
                 </>
               ) : (
                 <p className="text-xs text-slate-400 mt-1">No data yet</p>
@@ -497,10 +524,11 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
             <div className="bg-white rounded-xl p-3 shadow-sm shadow-slate-200">
               <Wifi className="w-4 h-4 text-emerald-500 mb-2" />
               <p className="text-[11px] text-slate-400">Connectivity</p>
-              <p className={`text-sm font-bold ${connMeta.tone}`}>{connMeta.label}</p>
-              <p className="text-[10px] text-slate-400">{connMeta.sub}</p>
+              <p className="text-sm font-bold text-slate-600">{connMeta.label}</p>
+              <p className="text-[10px] text-slate-400">simulated state, not your phone's signal</p>
             </div>
           </div>
+          <div className="mt-2.5"><WarningList feed={warnings} /></div>
           <ErrorNote message={sideError} />
         </div>
 
@@ -536,25 +564,26 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
                           (best.reliability.lookback_days
                             ? ` (last ${best.reliability.lookback_days} days)`
                             : " (all recorded history)")
-                        : "no trip history yet — timetable time only"}
+                        : "timetable only — no trips observed yet"}
                     </p>
+                    {best.evidence_status === "insufficient" && <p className="text-[11px] text-amber-700">too few to predict a delay</p>}
+                    <DataChip dataClass={best.data_class} />
                   </div>
-                  <ConfidenceRing pct={Math.round((best.confidence || 0) * 100)} />
+                  <ConfidenceRing pct={best.confidence == null ? null : Math.round(best.confidence * 100)} />
                 </div>
               ) : (
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-[11px] text-slate-400">Availability (next 20 min)</p>
-                    <p className="text-xl font-bold text-slate-900">{Math.round((best.availability_probability || 0) * 100)}%</p>
-                    <p className="text-[11px] text-slate-400">estimated, not live-tracked</p>
+                    <TaxiAvailability service={best} size="text-xl" />
+                    <DataChip dataClass={best.data_class} />
                   </div>
-                  <ConfidenceRing pct={Math.round((best.availability_probability || 0) * 100)} label="Availability" />
                 </div>
               )}
             </button>
           ) : (
             <p className="text-xs text-slate-500 bg-white rounded-2xl p-4 shadow-sm shadow-slate-200">
-              No transit services found for {journey.from} → {journey.to}.
+              {transitData?.data_gap || `No transit services found for ${journey.from} → ${journey.to}.`}
             </p>
           )}
         </div>
@@ -563,10 +592,10 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
           <h2 className="text-white font-bold text-[15px] mb-3">Why PahadLink?</h2>
           <div className="grid grid-cols-2 gap-3.5">
             {[
-              { icon: TrendingUp, tone: "text-emerald-400", title: "Smart Predictions", body: "Accurate timing for buses & shared vehicles using AI." },
-              { icon: ShieldAlert, tone: "text-sky-400", title: "Live Safety Updates", body: "Real-time alerts about weather, hazards & road conditions." },
-              { icon: HeartPulse, tone: "text-red-400", title: "Help When Needed", body: "Connect with verified local helpers quickly." },
-              { icon: Radio, tone: "text-violet-400", title: "Works Offline", body: "Store-and-forward keeps you connected." },
+              { icon: TrendingUp, tone: "text-emerald-400", title: "Smart Predictions", body: "Bus and taxi estimates from recorded trips, only once there are enough." },
+              { icon: ShieldAlert, tone: "text-sky-400", title: "Safety Updates", body: "Forecasts, official warnings and reported closures, each with its age." },
+              { icon: HeartPulse, tone: "text-red-400", title: "Help When Needed", body: "Find mapped hospitals, fuel, mechanics and police nearby." },
+              { icon: Radio, tone: "text-violet-400", title: "Offline Relay", body: "Prototype: message relay is simulated for now." },
             ].map((f, i) => (
               <div key={i}>
                 <f.icon className={`w-4 h-4 mb-1.5 ${f.tone}`} />
@@ -609,6 +638,19 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
   );
 }
 
+function TaxiAvailability({ service, size }) {
+  const p = service.availability_probability;
+  const range = service.availability_interval;
+  return (
+    <>
+      <p className={`${size} font-bold text-slate-900`}>{p == null ? "Not enough data" : `${Math.round(p * 100)}%`}</p>
+      {range && <p className="text-[11px] text-slate-500">likely between {Math.round(range[0] * 100)}% and {Math.round(range[1] * 100)}%</p>}
+      {service.median_wait_minutes != null && <p className="text-[11px] text-slate-500">typical wait {Math.round(service.median_wait_minutes)} min</p>}
+      <p className="text-[11px] text-slate-400">{service.reliability?.note}</p>
+    </>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Live Map screen — /api/community-reports, /api/risk-map-data
 // ---------------------------------------------------------------------------
@@ -634,6 +676,8 @@ function LiveMapScreen({ onBack, onOpenTransit, journey }) {
   const [tab, setTab] = useState("Map");
   const [reports, setReports] = useState([]);
   const [risk, setRisk] = useState(null);
+  const [closures, setClosures] = useState(null);
+  const [warnings, setWarnings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -643,12 +687,17 @@ function LiveMapScreen({ onBack, onOpenTransit, journey }) {
       setLoading(true);
       setError(null);
       try {
-        const [reportsData, riskData] = await Promise.all([
-          apiGet(`/api/community-reports?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}&limit=6`),
-          apiGet(`/api/risk-map-data?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`),
+        const pair = `origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`;
+        const [reportsData, riskData, closureData, warningData] = await Promise.all([
+          apiGet(`/api/community-reports?${pair}&limit=6`),
+          apiGet(`/api/risk-map-data?${pair}`),
+          apiGet(`/api/closures?${pair}&include_open=true&limit=12`),
+          apiGet(`/api/warnings?${pair}`),
         ]);
         if (!cancelled) {
           setReports(reportsData.reports || []);
+          setClosures(closureData);
+          setWarnings(warningData);
           // Same corridor can have several roads; colour the map for the worst one.
           setRisk(pickCorridorRisk(riskData.routes, journey.from, journey.to));
         }
@@ -661,13 +710,11 @@ function LiveMapScreen({ onBack, onOpenTransit, journey }) {
     return () => { cancelled = true; };
   }, [journey.from, journey.to]);
 
-  const pathColor = risk ? (risk.risk_score >= 70 ? "#ef4444" : risk.risk_score >= 40 ? "#f59e0b" : "#22c55e") : "#22c55e";
-
   return (
     <div className="flex-1 flex flex-col bg-white overflow-hidden">
-      <LightHeader title="Live Map" onBack={onBack} right={<SlidersHorizontal className="w-4.5 h-4.5 text-slate-700" />} />
+      <LightHeader title={`${journey.from} → ${journey.to}`} onBack={onBack} />
       <div className="flex items-center gap-5 px-4 pt-3 border-b border-slate-100 shrink-0">
-        {["Map", "Hazards", "Traffic", "Transit"].map((t) => (
+        {["Map", "Hazards", "Closures", "Sources"].map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`text-sm pb-2.5 font-semibold ${tab === t ? "text-emerald-600 border-b-2 border-emerald-500" : "text-slate-400"}`}>
             {t}
           </button>
@@ -675,61 +722,37 @@ function LiveMapScreen({ onBack, onOpenTransit, journey }) {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="relative h-52 bg-emerald-50 m-4 mb-3 rounded-2xl overflow-hidden">
-          <svg className="absolute inset-0 w-full h-full" viewBox="0 0 300 200" preserveAspectRatio="none">
-            <rect width="300" height="200" fill="#eef6ee" />
-            <path d="M20,180 C60,140 40,100 90,80 C140,60 160,40 220,20" fill="none" stroke={pathColor} strokeWidth="4" />
-          </svg>
-          <button onClick={onOpenTransit} className="absolute left-[26%] top-[36%] flex flex-col items-center">
-            <span className="w-7 h-7 rounded-full bg-slate-900 flex items-center justify-center shadow">
-              <Bus className="w-3.5 h-3.5 text-white" />
-            </span>
-          </button>
-          <span className="absolute right-[16%] top-[8%] flex flex-col items-center">
-            <MapPin className="w-6 h-6 text-red-500" fill="white" />
-          </span>
-          <div className="absolute right-2.5 top-2.5 flex flex-col gap-1.5">
-            {[Locate, Layers, Compass].map((Icon, i) => (
-              <span key={i} className="w-7 h-7 rounded-full bg-white shadow flex items-center justify-center">
-                <Icon className="w-3.5 h-3.5 text-slate-600" />
-              </span>
-            ))}
+        {tab !== "Map" && (
+          <div className="px-4 py-4">
+            <ErrorNote message={error} />
+            {tab === "Hazards" && (loading ? <div className="h-24 bg-slate-100 rounded-xl animate-pulse" /> : <SegmentList risk={risk} />)}
+            {tab === "Closures" && <ClosureList feed={closures} />}
+            {tab === "Sources" && <SourceList apiGet={apiGet} />}
           </div>
+        )}
+        {tab === "Map" && (<>
+        <div className="relative bg-emerald-50 m-4 mb-3 rounded-2xl overflow-hidden">
+          {loading ? <div className="h-52 animate-pulse bg-slate-100" /> : <RouteMap risk={risk} from={journey.from} to={journey.to} />}
           {risk && (
-            <div className="absolute left-2.5 bottom-2.5 bg-white/90 backdrop-blur rounded-lg px-2.5 py-1.5">
-              <p className="text-[10px] font-bold text-slate-900">{risk.status}</p>
-              <p className="text-[9px] text-slate-500">Score {Math.round(risk.risk_score)}/100</p>
+            <div className="flex items-end justify-between gap-2 bg-white/90 px-3 py-2">
+              <div>
+                <p className="text-[11px] font-bold text-slate-900">{risk.status} · {Math.round(risk.risk_score)}/100
+                  <span className="font-normal text-slate-500">{risk.distance_km ? ` · ${risk.distance_km} km` : ""}{risk.variant_count > 1 ? ` · worst of ${risk.variant_count} roads` : ""}</span>
+                </p>
+                {risk.worst_segment && <p className="text-[10px] text-slate-600">Highest near km {Math.round(risk.worst_segment.start_km)}, {risk.worst_segment.district}: {risk.reasons[0]}</p>}
+                {risk.evidence?.missing.length > 0 && <p className="text-[10px] text-amber-700">Not known: {risk.evidence.missing.join(", ")}</p>}
+              </div>
+              <button onClick={onOpenTransit} aria-label="Transit details" className="w-7 h-7 rounded-full bg-slate-900 flex items-center justify-center shrink-0">
+                <Bus className="w-3.5 h-3.5 text-white" />
+              </button>
             </div>
           )}
         </div>
-
-        <div className="px-4">
-          <div className="bg-white border border-slate-100 rounded-2xl p-3.5 shadow-sm shadow-slate-100">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-sm font-bold text-slate-900">Map Layers</span>
-              <ChevronRight className="w-4 h-4 text-slate-400 rotate-90" />
-            </div>
-            <div className="flex justify-between">
-              {[
-                { icon: CloudRain, label: "Weather" },
-                { icon: Mountain, label: "Landslide" },
-                { icon: Construction, label: "Road Block" },
-                { icon: AlertTriangle, label: "Accident" },
-                { icon: MessageCircle, label: "More" },
-              ].map((l, i) => (
-                <div key={i} className="flex flex-col items-center gap-1">
-                  <span className="w-9 h-9 rounded-full bg-slate-50 flex items-center justify-center">
-                    <l.icon className="w-4 h-4 text-slate-600" />
-                  </span>
-                  <span className="text-[9px] text-slate-500">{l.label}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <p className="px-4 text-[10px] text-slate-500">Colours: green low, amber moderate, red high, grey not enough data, dotted closure reported somewhere on this stretch. Road © OpenStreetMap contributors.</p>
+        <div className="px-4 mt-4"><SectionHeader title="Official Warnings" /><WarningList feed={warnings} /></div>
 
         <div className="px-4 mt-4 pb-6">
-          <SectionHeader title="Active Alerts in Area" />
+          <SectionHeader title="Traveller Reports" />
           {loading ? (
             <div className="flex flex-col gap-2.5">
               {[0, 1].map((i) => <div key={i} className="h-16 bg-slate-100 rounded-xl animate-pulse" />)}
@@ -751,18 +774,48 @@ function LiveMapScreen({ onBack, onOpenTransit, journey }) {
                     time={timeAgo(r.created_at)}
                     body={r.description}
                     riskLevel={severityLabel(r.severity)}
+                    note={r.verification_status === "verified" ? "verified" : "unverified report"}
                   />
                 );
               })}
             </div>
           )}
         </div>
+        </>)}
       </div>
     </div>
   );
 }
 
-function AlertRow({ tone, icon: Icon, title, time, body, riskLevel }) {
+const CLOSURE_TONE = { closed: ["Closed", "text-red-600"], partial: ["Partly open", "text-amber-600"], open: ["Reopened", "text-emerald-600"] };
+
+function ClosureList({ feed }) {
+  if (!feed) return <p className="text-xs text-slate-500">Closure data hasn't loaded.</p>;
+  return (
+    <div className="flex flex-col gap-2.5">
+      <p className={`text-[11px] rounded-lg px-3 py-2 ${feed.stale ? "bg-red-50 text-red-700" : "bg-slate-50 text-slate-600"}`}>
+        {feed.last_checked ? `PWD dashboard last checked ${timeAgo(feed.last_checked)}.` : "The PWD dashboard has never been checked."}
+        {" "}Roads are matched to this corridor by the place names in them, so check the location yourself.
+      </p>
+      {feed.closures.length === 0 && <p className="text-xs text-slate-500">No recorded closure matched this road. Unreported closures are possible.</p>}
+      {feed.closures.map((c) => {
+        const [label, tone] = CLOSURE_TONE[c.status] || ["Status unknown", "text-slate-600"];
+        return (
+          <div key={c.id} className="border border-slate-100 rounded-xl p-3">
+            <p className="text-xs font-bold text-slate-900">{c.road_name}</p>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              <span className={`font-bold ${tone}`}>{label}</span> · closed {new Date(c.closed_at).toLocaleDateString()} · {c.district}
+              {c.km_text && ` · road km ${c.km_text.length > 24 ? c.km_text.slice(0, 24) + "…" : c.km_text}`}
+            </p>
+            {c.basis && <p className="text-[10px] text-slate-500 mt-0.5">{c.basis}</p>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function AlertRow({ tone, icon: Icon, title, time, body, riskLevel, note }) {
   const border = { red: "border-red-500", amber: "border-amber-500", sky: "border-sky-500", slate: "border-slate-300" }[tone];
   const iconTone = { red: "text-red-500", amber: "text-amber-500", sky: "text-sky-500", slate: "text-slate-400" }[tone];
   const riskTone = { High: "text-red-600", Moderate: "text-amber-600" }[riskLevel] || "text-slate-400";
@@ -783,6 +836,7 @@ function AlertRow({ tone, icon: Icon, title, time, body, riskLevel }) {
           <span className={`font-bold ${riskTone}`}>{riskLevel} Severity</span>
         </p>
       )}
+      {note && <p className="text-[10px] text-slate-500 mt-0.5 ml-6">{note}</p>}
     </div>
   );
 }
@@ -830,30 +884,12 @@ function TransitDetailScreen({ onBack, journey }) {
         ) : error ? (
           <div className="p-4"><ErrorNote message={error} /></div>
         ) : !primary ? (
-          <p className="text-sm text-slate-500 p-4">No transit services found for {journey.from} → {journey.to}.</p>
+          <div className="p-4">
+            <p className="text-sm text-slate-600 bg-slate-50 rounded-2xl p-4">{data?.data_gap || `No transit services found for ${journey.from} → ${journey.to}.`}</p>
+            <PlacesAlong places={data?.places_along_route} />
+          </div>
         ) : (
           <>
-            <div className="relative h-40 bg-emerald-50 mx-4 mt-4 rounded-2xl overflow-hidden">
-              <svg className="absolute inset-0 w-full h-full" viewBox="0 0 300 150" preserveAspectRatio="none">
-                <rect width="300" height="150" fill="#eef6ee" />
-                <path d="M40,30 C90,50 100,90 160,100 C200,108 220,120 250,130" fill="none" stroke="#3b82f6" strokeWidth="4" />
-              </svg>
-              <div className="absolute left-[10%] top-[14%] flex flex-col items-center">
-                <span className="w-7 h-7 rounded-full bg-slate-900 flex items-center justify-center shadow">
-                  <Bus className="w-3.5 h-3.5 text-white" />
-                </span>
-                <span className="text-[10px] font-semibold text-slate-700 bg-white/80 px-1.5 rounded mt-1">{journey.from}</span>
-              </div>
-              <div className="absolute right-[12%] bottom-[10%] flex flex-col items-center">
-                <MapPin className="w-6 h-6 text-red-500" fill="white" />
-                <span className="text-[10px] font-semibold text-slate-700 bg-white/80 px-1.5 rounded mt-0.5">{journey.to}</span>
-              </div>
-              <div className="absolute left-[34%] top-[10%] bg-white rounded-lg shadow px-2.5 py-1.5">
-                <p className="text-[11px] font-bold text-slate-900">{primary.service_name}</p>
-                <p className="text-[10px] text-slate-500">{primary.vehicle_number || primary.vehicle_type}</p>
-              </div>
-            </div>
-
             <div className="px-4 mt-4">
               <div className="flex items-center justify-between mb-3">
                 <div>
@@ -884,21 +920,25 @@ function TransitDetailScreen({ onBack, journey }) {
                       {primary.delay_minutes != null ? `typically ~${primary.delay_minutes} min late` : "no delay history yet"}
                     </p>
                   </div>
-                  <ConfidenceRing pct={Math.round((primary.confidence || 0) * 100)} label="Confidence" size={64} />
+                  <ConfidenceRing pct={primary.confidence == null ? null : Math.round(primary.confidence * 100)} label="Confidence" size={64} />
                 </div>
               ) : (
                 <div className="flex items-center justify-between bg-slate-50 rounded-2xl p-4">
                   <div>
                     <p className="text-[11px] text-slate-400">Availability (next 20 min)</p>
-                    <p className="text-lg font-bold text-emerald-600">{Math.round((primary.availability_probability || 0) * 100)}%</p>
-                    <p className="text-[11px] text-slate-400">~every {primary.frequency_minutes} min · not live-tracked</p>
+                    <TaxiAvailability service={primary} size="text-lg" />
                   </div>
-                  <ConfidenceRing pct={Math.round((primary.availability_probability || 0) * 100)} label="Availability" size={64} />
                 </div>
               )}
 
               <div className="mt-4">
-                <p className="text-sm font-bold text-slate-900 mb-2">Reliability Behind This Number</p>
+                <p className="text-sm font-bold text-slate-900 mb-2">Reliability Behind This Number <DataChip dataClass={primary.data_class} /></p>
+                {primary.timetable && (
+                  <p className="text-xs text-slate-500 mb-1">
+                    Timetable: {primary.timetable.source_ref || "source not recorded"}
+                    {primary.timetable.as_of && `, dated ${primary.timetable.as_of}`} ({primary.timetable.verification_status === "verified" ? "checked at the stand" : "not checked at the stand"}).
+                  </p>
+                )}
                 <p className="text-xs text-slate-500">
                   {primary.reliability?.sample_count
                     ? `Based on ${primary.reliability.sample_count} past trips over the last ` +
@@ -916,7 +956,8 @@ function TransitDetailScreen({ onBack, journey }) {
                 </p>
               </div>
 
-              <div className="mt-5 pb-6">
+              <PlacesAlong places={data.places_along_route} />
+              {stops.length > 0 && <div className="mt-5 pb-6">
                 <p className="text-sm font-bold text-slate-900 mb-1">Route Stops</p>
                 <p className="text-[11px] text-slate-400 mb-3">Static stop order — live vehicle position isn't tracked yet.</p>
                 <div className="relative pl-2">
@@ -928,11 +969,66 @@ function TransitDetailScreen({ onBack, journey }) {
                     </div>
                   ))}
                 </div>
-              </div>
+              </div>}
             </div>
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+function PlacesAlong({ places }) {
+  if (!places?.length) return null;
+  return (
+    <div className="mt-5 pb-6">
+      <p className="text-sm font-bold text-slate-900 mb-1">Places Along the Road</p>
+      <p className="text-[11px] text-slate-500 mb-2">From OpenStreetMap, in travel order. Not confirmed bus stops.</p>
+      {places.map((p, i) => (
+        <p key={i} className="flex justify-between text-xs text-slate-700 py-1 border-b border-slate-50">
+          <span className={p.place_type === "village" ? "" : "font-bold"}>{p.name}</span><span className="text-slate-500">km {p.km}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+// PahadLink contacts nobody, so the numbers that do reach someone are always on screen.
+function EmergencyNumbers({ numbers }) {
+  const list = numbers || [{ name: "Emergency (police, fire, ambulance)", number: "112" }, { name: "Ambulance", number: "108" }];
+  return (
+    <div className="flex gap-2 mt-3 w-full">
+      {list.map((n) => (
+        <a key={n.number} href={`tel:${n.number}`} className="flex-1 bg-red-600 text-white rounded-xl px-3 py-2.5 text-center">
+          <span className="block text-base font-extrabold">Call {n.number}</span>
+          <span className="block text-[10px]">{n.name}</span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function ProviderRow({ provider }) {
+  const checks = provider.field_checks;
+  return (
+    <div className="bg-white rounded-xl p-3.5 flex items-center gap-3 border border-slate-100">
+      <div className="flex-1">
+        <p className="text-sm font-bold text-slate-900">{provider.name}</p>
+        <p className="text-xs text-slate-600">{provider.subtype || provider.service_type} · {provider.distance_km} km in a straight line</p>
+        {provider.availability && <p className="text-[11px] text-slate-500">Hours: {provider.availability}</p>}
+        <p className={`text-[11px] mt-0.5 ${provider.is_verified ? "text-emerald-700" : "text-amber-700"}`}>
+          {provider.is_verified ? "Checked by PahadLink" : provider.provenance?.source === "osm" ? "Listed on OpenStreetMap, not checked by us" : "Not verified"}
+          {checks && ` · available in ${checks.available} of ${checks.checks} checks`}
+          {checks?.median_response_minutes != null && ` · about ${Math.round(checks.median_response_minutes)} min to respond`}
+        </p>
+        <a className="text-[11px] font-semibold text-sky-700 underline" target="_blank" rel="noreferrer"
+          href={`https://www.openstreetmap.org/?mlat=${provider.latitude}&mlon=${provider.longitude}#map=16/${provider.latitude}/${provider.longitude}`}>Show on map</a>
+      </div>
+      {provider.phone ? (
+        <a href={`tel:${provider.phone}`} aria-label={`Call ${provider.name}`} className="w-9 h-9 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
+          <Phone className="w-4 h-4 text-white" />
+        </a>
+      ) : <span className="text-[10px] text-slate-500 w-14 text-center">no phone listed</span>}
     </div>
   );
 }
@@ -1017,32 +1113,18 @@ function GetHelpScreen({ onBack, onOpenSOS, journey }) {
           <div className="pb-6">
             {result.kind === "help" ? (
               result.data.matched_provider ? (
-                <div className="bg-emerald-50 rounded-2xl p-4">
-                  <div className="flex items-center gap-2 mb-3">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                    <p className="text-sm font-bold text-emerald-700">Request matched</p>
-                  </div>
-                  <div className="bg-white rounded-xl p-3.5 flex items-center gap-3">
-                    <span className="w-11 h-11 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
-                      <Wrench className="w-5 h-5 text-emerald-600" />
-                    </span>
-                    <div className="flex-1">
-                      <p className="text-sm font-bold text-slate-900">{result.data.matched_provider.name}</p>
-                      <p className="text-xs text-slate-500">{result.data.matched_provider.distance_km} km away</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">Trust score {result.data.matched_provider.trust_score}</p>
-                    </div>
-                    {result.data.matched_provider.phone && (
-                      <a href={`tel:${result.data.matched_provider.phone}`} className="w-9 h-9 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
-                        <Phone className="w-4 h-4 text-white" />
-                      </a>
-                    )}
+                <div className="bg-slate-50 rounded-2xl p-4">
+                  <p className="text-sm font-bold text-slate-900 mb-1">Nearest listed help</p>
+                  <p className="text-xs text-slate-600 mb-3">{result.data.contact_note}</p>
+                  <div className="flex flex-col gap-2">
+                    {[result.data.matched_provider, ...(result.data.alternatives || [])].map((p) => <ProviderRow key={p.id} provider={p} />)}
                   </div>
                   {/* If we widened the search or crossed service categories to find
                       anyone, say it plainly. "Request matched" alone would imply we
                       found exactly what was asked for. */}
                   {result.data.match && result.data.match.exact_type_match === false && (
                     <p className="text-[11px] text-amber-700 mt-2 leading-snug">
-                      No {result.data.match.requested_type} responder was available nearby.
+                      No {result.data.match.requested_type} provider is listed nearby.
                       This is the closest {result.data.match.service_type} provider
                       {result.data.match.radius_km ? ` within ${result.data.match.radius_km} km` : ""}.
                     </p>
@@ -1052,7 +1134,7 @@ function GetHelpScreen({ onBack, onOpenSOS, journey }) {
               ) : (
                 <div className="bg-amber-50 rounded-2xl p-4">
                   <p className="text-sm font-bold text-amber-700 mb-1">No provider matched automatically</p>
-                  <p className="text-xs text-amber-700">{result.data.message || "Saved for manual dispatch."}</p>
+                  <p className="text-xs text-amber-700">{result.data.message}</p>
                 </div>
               )
             ) : (
@@ -1063,6 +1145,10 @@ function GetHelpScreen({ onBack, onOpenSOS, journey }) {
                 </div>
                 <p className="text-xs text-emerald-700">Thanks — this helps other travelers on {journey.from} → {journey.to}.</p>
               </div>
+            )}
+            {result.kind === "help" && <EmergencyNumbers numbers={result.data.emergency_numbers} />}
+            {result.kind === "help" && location?.approximate && (
+              <p className="text-[11px] text-amber-700 mt-2">Your location was unavailable, so distances are from Almora town.</p>
             )}
             <button onClick={reset} className="w-full border border-slate-200 text-slate-700 font-semibold py-3 rounded-full mt-4">
               Send another request
@@ -1095,7 +1181,7 @@ function GetHelpScreen({ onBack, onOpenSOS, journey }) {
                     <>
                       <p className="text-sm font-bold text-slate-900">{location.approximate ? "Approximate location" : "Current location"}</p>
                       <p className="text-[10px] text-slate-400 font-mono mt-1">Lat {location.lat.toFixed(4)}, Long {location.lon.toFixed(4)}</p>
-                      {location.approximate && <p className="text-[10px] text-amber-600 mt-0.5">Location permission unavailable — using pilot corridor default.</p>}
+                      {location.approximate && <p className="text-[10px] text-amber-600 mt-0.5">Location permission unavailable — using Almora town as a placeholder.</p>}
                     </>
                   ) : (
                     <p className="text-xs text-slate-400">Getting your location…</p>
@@ -1112,9 +1198,9 @@ function GetHelpScreen({ onBack, onOpenSOS, journey }) {
               className="w-full bg-red-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold py-3.5 rounded-full mt-6 flex items-center justify-center gap-2"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              {submitting ? "Sending…" : "Send Help Request"}
+              {submitting ? "Searching…" : selected?.kind === "report" ? "Send Report" : "Find Help"}
             </button>
-            <p className="text-center text-[11px] text-slate-400 mt-2 mb-6">Your request will be shared with nearby helpers</p>
+            <p className="text-center text-[11px] text-slate-400 mt-2 mb-6">PahadLink lists nearby help. It does not contact anyone for you.</p>
           </>
         )}
       </div>
@@ -1211,35 +1297,37 @@ function SOSScreen({ onBack }) {
             ) : error ? (
               <>
                 <AlertTriangle className="w-14 h-14 text-amber-400 mb-4" />
-                <h2 className="text-white text-lg font-bold">Couldn't reach the server</h2>
+                <h2 className="text-white text-lg font-bold">Couldn't reach the server — call now</h2>
+                <EmergencyNumbers />
                 <p className="text-slate-400 text-sm mt-2">{error}</p>
                 <button onClick={triggerEmergency} className="mt-6 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">Try again</button>
               </>
             ) : (
               <>
-                <CheckCircle2 className="w-16 h-16 text-emerald-400 mb-4" />
-                <h2 className="text-white text-xl font-bold">Alert Sent</h2>
+                {/* Nothing here reaches a responder, so it must never read as "help is coming". */}
+                <Phone className="w-12 h-12 text-red-400 mb-3" />
+                <h2 className="text-white text-xl font-bold">Call now — nobody has been contacted</h2>
+                <EmergencyNumbers numbers={result?.data?.emergency_numbers} />
                 {result?.data?.matched_provider ? (
                   <>
-                    <p className="text-slate-400 text-sm mt-2">
-                      {result.data.matched_provider.name} ({result.data.matched_provider.distance_km} km away) has been notified.
-                    </p>
+                    <p className="text-slate-300 text-xs mt-4 mb-2">Nearest listed help:</p>
+                    <div className="w-full text-left"><ProviderRow provider={result.data.matched_provider} /></div>
                     {/* In an emergency it matters a great deal whether the person
                         coming is a medic or a mechanic. Never blur that. */}
                     {result.data.match && result.data.match.exact_type_match === false && (
                       <p className="text-amber-400 text-xs mt-2 max-w-xs">
                         This is a {result.data.match.service_type} provider, not
                         {" "}{result.data.match.requested_type}. No{" "}
-                        {result.data.match.requested_type} responder was registered nearby.
+                        {result.data.match.requested_type} provider is listed nearby.
                       </p>
                     )}
                   </>
                 ) : (
                   <p className="text-slate-400 text-sm mt-2">
-                    {result?.data?.message || "No provider matched automatically — your request was saved for manual dispatch."}
+                    {result?.data?.message || "No provider is listed nearby."}
                   </p>
                 )}
-                {result?.approximate && <p className="text-amber-400 text-xs mt-2">Used an approximate location — precise location wasn't available.</p>}
+                {result?.approximate && <p className="text-amber-400 text-xs mt-2">Your location was unavailable. The distance above is from Almora town: tell the operator where you really are.</p>}
               </>
             )}
             <button onClick={onBack} className="mt-8 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">Back to Safety</button>
@@ -1260,6 +1348,8 @@ function SOSScreen({ onBack }) {
               <span className="relative w-20 h-20 rounded-full bg-red-500 flex items-center justify-center text-white font-extrabold text-lg">SOS</span>
             </button>
             <p className="text-slate-500 text-[11px] mt-6">Release to cancel</p>
+            <p className="text-slate-300 text-xs mt-6">In danger? Call directly:</p>
+            <EmergencyNumbers />
           </>
         )}
       </div>
@@ -1327,6 +1417,7 @@ export default function PahadLinkApp() {
         className="relative flex flex-col w-full bg-white overflow-hidden"
         style={{ maxWidth: 390, height: 820, borderRadius: 44, boxShadow: "0 30px 60px -20px rgba(15,23,42,0.35), 0 0 0 10px #0f172a" }}
       >
+        <DemoBanner apiGet={apiGet} />
         {content}
         {showBottomNav && <BottomNav active={tab} onChange={setTab} />}
       </div>

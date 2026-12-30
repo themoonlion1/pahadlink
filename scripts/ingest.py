@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""
+Real-data imports. Run from the repository root:
+
+    python -m scripts.ingest setup                 first run: migrate, then every automatic source
+    python -m scripts.ingest refresh               weather + warnings + closures (schedule this)
+    python -m scripts.ingest <pipeline>            districts | places | roads | providers | weather |
+                                                   weather_history | warnings | closures | matching
+    python -m scripts.ingest roads --corridor almora-dwarahat
+    python -m scripts.ingest csv bus_observations my_file.csv [--dry-run] [--skip-invalid]
+    python -m scripts.ingest visit-list --district Almora --out data/field/visits.csv
+                                                   provider ids for provider_observations
+    python -m scripts.ingest templates             (re)write data/templates/*.csv
+    python -m scripts.ingest status                last run of every pipeline
+    python -m scripts.ingest coverage              rewrite docs/coverage_report.md
+
+Every command is safe to repeat. Exit code: 0 ok, 1 something failed or was rejected.
+"""
+import argparse
+import sys
+from pathlib import Path
+
+from backend.database import SessionLocal, describe, engine
+from backend.ingestion import closures, matching, osm, roads, warnings_feed, weather
+from backend.ingestion.common import SourceError
+from backend.ingestion.corridors import DISTRICTS
+from backend.ingestion.csv_import import KINDS, import_csv, visit_list, write_templates
+from backend.migrate_real_data import migrate, missing_schema
+
+PIPELINES = {
+    "districts": lambda db, a: osm.import_districts(db),
+    "places": lambda db, a: osm.import_places(db),
+    "roads": lambda db, a: roads.import_roads(db, a.corridor),
+    "providers": lambda db, a: osm.import_providers(db),
+    "weather": lambda db, a: weather.import_weather(db),
+    "weather_history": lambda db, a: weather.import_weather_history(db, a.days),
+    "warnings": lambda db, a: warnings_feed.import_warnings(db),
+    "closures": lambda db, a: closures.import_closures(db),
+    "matching": lambda db, a: matching.rebuild(db),
+}
+SETUP = ["districts", "places", "roads", "providers", "weather", "weather_history", "warnings",
+         "closures", "matching"]
+REFRESH = ["weather", "warnings", "closures", "matching"]
+RELINK = {"roads", "places", "closures"}     # these change what matching derives
+
+
+def show(run):
+    print(f"  {run.pipeline:<27}{run.status:<9}fetched {run.fetched}, new {run.inserted}, "
+          f"updated {run.updated}, unchanged {run.unchanged}, rejected {run.rejected}")
+    for line in (run.message or "").splitlines():
+        print(f"      {line}")
+
+
+def run_pipelines(db, names, args):
+    """Run each pipeline; one source being down must not stop the others."""
+    failed = []
+    for name in names:
+        try:
+            show(PIPELINES[name](db, args))
+        except SourceError as exc:
+            failed.append(name)
+            print(f"  {name:<27}FAILED   {exc}\n      Existing data was kept.")
+    return 1 if failed else 0
+
+
+def run_csv(db, args):
+    run, valid, errors = import_csv(db, args.kind, args.file, args.dry_run, args.skip_invalid)
+    for error in errors:
+        print(f"  {error}")
+    if run is None:
+        print(f"{valid} valid row(s), {len(errors)} problem(s). "
+              + ("Dry run: nothing written." if args.dry_run else "Nothing imported; fix the file or use --skip-invalid."))
+        return 1 if errors else 0
+    show(run)
+    if args.kind in ("road_closures", "landslides"):
+        show(matching.rebuild(db))
+    return 1 if errors else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ["setup", "refresh", *PIPELINES, "templates", "status", "coverage"]:
+        p = sub.add_parser(name)
+        p.add_argument("--corridor", help="roads only: import one corridor")
+        p.add_argument("--days", type=int, default=30, help="weather_history only (default 30)")
+    p = sub.add_parser("visit-list")
+    p.add_argument("--district", choices=list(DISTRICTS))
+    p.add_argument("--out", required=True)
+    p = sub.add_parser("csv")
+    p.add_argument("kind", choices=KINDS)
+    p.add_argument("file")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--skip-invalid", action="store_true")
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # Windows consoles
+
+    if args.command == "templates":
+        print(f"Templates written to {write_templates()}")
+        return 0
+    if engine.url.get_backend_name() != "sqlite":
+        print(f"Database: {describe()}")
+    if args.command == "setup":
+        result = migrate()
+        print(f"Migration: backup {result['backup'] or 'not needed'}, {len(result['tables'])} new tables, "
+              f"{result['columns']} new columns, {result['labelled']} legacy rows labelled")
+    elif any(missing_schema(engine)):
+        print("The database has not been migrated. Run: python -m scripts.ingest setup")
+        return 1
+
+    db = SessionLocal()
+    try:
+        if args.command == "csv":
+            return run_csv(db, args)
+        if args.command == "visit-list":
+            path = Path(args.out)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "x", encoding="utf-8-sig", newline="") as f:     # never overwrite field notes
+                f.write(visit_list(db, args.district))
+            print(f"Wrote {path}")
+            return 0
+        if args.command in ("status", "coverage"):
+            from backend.ingestion import coverage
+            if args.command == "coverage":
+                print(f"Wrote {coverage.write_report(db)}")
+            else:
+                print(coverage.status_text(db))
+            return 0
+        names = {"setup": SETUP, "refresh": REFRESH}.get(args.command, [args.command])
+        if args.command in RELINK:
+            names = names + ["matching"]
+        return run_pipelines(db, names, args)
+    except (SourceError, OSError) as exc:
+        print(f"ERROR: {exc}")
+        return 1
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

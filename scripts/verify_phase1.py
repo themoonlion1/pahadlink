@@ -93,7 +93,9 @@ def main():
                   "--backfill 14 to populate REAL weather (0 rows still passes the no-synthetic check).")
 
         all_ok = ok_va and ok_wx and ok_seg
-        print("\n" + ("PHASE 1 PASS: corridor data is fully real-sourced (no NULL, no synthetic)."
+        print("\n" + ("PHASE 1 PASS: no untagged and no generator-made rows on the corridor.\n"
+                      "This checks tags only: the 'real_schedule' timetable cites no document, so the app "
+                      "treats it as demo data."
                        if all_ok else
                        "PHASE 1 FAIL: see the FAIL rows above."))
         sys.exit(0 if all_ok else 1)

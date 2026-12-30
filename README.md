@@ -42,28 +42,21 @@ FastAPI Backend (port 8000)
    ```bash
    pip install -r requirements.txt
    ```
-4. Initialize the database:
+4. Create the database and import real data (about five minutes the first time; needs internet):
    ```bash
    python -m backend.init_db
+   python -m scripts.ingest setup
    ```
-5. Generate data:
-   ```bash
-   python -m backend.generate_large_data
-   python -m backend.add_v1_data
-   ```
-6. (Optional) Train the hazard ML model:
-   ```bash
-   python -m backend.ml.train_hazard_model
-   ```
-7. Start the backend:
+   To also load the invented demo dataset, see [Pilot and demo data](#pilot-and-demo-data).
+5. Start the backend:
    ```bash
    uvicorn backend.main:app --reload
    ```
-8. Start the dashboard (in a separate terminal):
+6. Start the dashboard (in a separate terminal):
    ```bash
    streamlit run dashboard/app.py
    ```
-9. Start the React app (a third terminal — this is the main interface):
+7. Start the React app (a third terminal — this is the main interface):
    ```bash
    cd frontend
    npm install
@@ -84,33 +77,79 @@ browser never makes a cross-origin request and CORS cannot silently break it. Se
 ## Troubleshooting: "the UI loads but there is no data"
 
 1. `curl http://127.0.0.1:8000/health` — if that fails, the backend is not running.
-2. Empty database? Run steps 4–5 above, plus `python -m backend.seed_transit_data`.
-3. Cards that say *no observations recorded for this corridor yet* are being honest, not
-   broken. The pilot corridor Almora → Dwarahat deliberately carries only real data, and
-   real weather only arrives once you run the poller:
-   ```bash
-   python scripts/poll_open_meteo.py --backfill 3      # needs internet
-   ```
-   Offline, or you just want a populated demo? Insert clearly-labelled simulated readings:
-   ```bash
-   python scripts/repair_demo_db.py                              # report only, no changes
-   python scripts/repair_demo_db.py --apply                      # fix schedule weekdays
-   python scripts/repair_demo_db.py --apply --seed-demo-weather  # + simulated weather
-   python scripts/repair_demo_db.py --apply --purge-demo-weather # undo the above
-   ```
-   Simulated rows are tagged `source='simulated'` and the UI labels them as simulated —
-   they are never presented as measurements.
+2. Run `python -m scripts.ingest status` to see when each source was last imported, and
+   `python -m scripts.ingest setup` if nothing is listed.
+3. "No verified timetable or field observation has been collected" is correct, not a fault: no
+   authorised timetable has been imported yet. See the [collection guide](data/templates/README.md).
+4. Weather or warnings marked *stale*? Run `python -m scripts.ingest refresh`, and schedule it.
+
+## Real data (Windows PowerShell)
+
+Run from the project folder. Every command is safe to repeat.
+
+```powershell
+# First run: backs up the database, migrates it, then imports every automatic source
+.\venv\Scripts\python.exe -m scripts.ingest setup
+
+# Weather, warnings and closures
+.\venv\Scripts\python.exe -m scripts.ingest refresh
+
+# One source, or one corridor
+.\venv\Scripts\python.exe -m scripts.ingest weather
+.\venv\Scripts\python.exe -m scripts.ingest roads --corridor haldwani-almora
+
+# What was imported, and what is still missing (writes docs\coverage_report.md)
+.\venv\Scripts\python.exe -m scripts.ingest status
+.\venv\Scripts\python.exe -m scripts.ingest coverage
+
+# Field data
+.\venv\Scripts\python.exe -m scripts.ingest csv bus_observations data\field\my_file.csv --dry-run
+.\venv\Scripts\python.exe -m scripts.ingest csv bus_observations data\field\my_file.csv
+```
+
+Warnings go stale after 3 hours, so refresh every 2 hours while the app is in use:
+
+```powershell
+$action  = New-ScheduledTaskAction -Execute "$PWD\venv\Scripts\python.exe" -Argument "-m scripts.ingest refresh" -WorkingDirectory "$PWD"
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 2)
+Register-ScheduledTask -TaskName "PahadLink refresh" -Action $action -Trigger $trigger
+# Undo: Unregister-ScheduledTask -TaskName "PahadLink refresh"
+```
+
+- [Coverage report](docs/coverage_report.md): what is imported per corridor and district
+- [Data sources](docs/data_sources.md): licences, limits, labels and the hazard score
+- [Field collection guide](data/templates/README.md): CSV templates and rules
+
+To restore a backup, stop the backend and copy a file from `backend\backups\` over `backend\pahadlink.db`.
+
+## Pilot and demo data
+
+Real and invented records share a database but are never mixed. `PAHADLINK_DATA_MODE` picks one:
+
+| Mode | Shows |
+|---|---|
+| `pilot` (default) | Imported and field-collected data only |
+| `demo` | The original invented dataset, under a "DEMO DATA" banner |
+
+```powershell
+$env:PAHADLINK_DATA_MODE = "demo"
+.\venv\Scripts\python.exe -m uvicorn backend.main:app --port 8000
+```
+
+To rebuild the demo dataset: `python -m backend.generate_large_data`, `python -m backend.add_v1_data`
+and `python -m backend.seed_transit_data`. These never touch pilot rows. Simulated demo weather:
+`python scripts/repair_demo_db.py --apply --seed-demo-weather`.
 
 ## Testing
 
-Run the automated test suite:
+Run the automated test suite (no network needed, never touches your database):
 ```bash
 pytest
 ```
 
 ## Demo Walkthrough
 
-With the backend running, walk through the full demonstration scenario (journey query, alternative route, help request, connectivity loss/recovery, emergency detection):
+With the backend running in demo mode, walk through the full demonstration scenario (journey query, alternative route, help request, connectivity loss/recovery, emergency detection):
 ```bash
 python scripts/demo.py
 ```
@@ -126,6 +165,10 @@ python scripts/demo.py
 | GET | `/api/weather/latest` | Latest observation for a corridor, with provenance and age |
 | GET | `/api/community-reports` | Recent community sightings for a corridor |
 | POST | `/api/community-reports` | Submit a community sighting |
+| GET | `/api/warnings` | Official warnings in force (`?origin=&destination=` to scope it) |
+| GET | `/api/closures` | Reported road closures, by corridor or district |
+| GET | `/api/coverage` | Imported datasets per corridor and district |
+| GET | `/api/data/status` | Data mode, sources, licences and last import |
 | GET | `/api/risk-map-data` | Route risk data for the map (`?origin=&destination=` to scope it) |
 | POST | `/api/help/request` | Create a help request |
 | GET | `/api/connectivity/status` | Connectivity state and unsynced messages |
@@ -149,6 +192,9 @@ PL-V1/
 │   │   ├── emergency/
 │   │   ├── connectivity/
 │   │   └── coordinator/
+│   ├── ingestion/                 # importers for every real source, CSV validation, coverage
+│   ├── provenance.py              # data labels, pilot/demo separation, staleness
+│   ├── migrate_real_data.py       # backup + schema migration
 │   ├── ml/
 │   ├── services/
 │   ├── communication/
@@ -161,6 +207,7 @@ PL-V1/
 │   ├── models.py
 │   └── main.py
 ├── data/
+│   ├── templates/                 # field-collection CSV templates and guide
 │   ├── real_timetable_almora_dwarahat.csv       # digitised operator timetable
 │   ├── community_reports_almora_dwarahat.csv    # sample community sightings export
 │   └── README_real_data.md                      # provenance + honesty notes
@@ -172,9 +219,10 @@ PL-V1/
 │   ├── vite.config.js             # dev proxy: /api + /health -> backend
 │   └── .env.example
 ├── scripts/
+│   ├── ingest.py                  # all real-data commands
 │   ├── demo.py
 │   ├── repair_demo_db.py          # fix demo-DB data problems; optional simulated weather
-│   ├── poll_open_meteo.py         # real weather feed (free, no key)
+│   ├── poll_open_meteo.py         # kept for old cron jobs; calls ingest.py
 │   ├── import_community_reports.py
 │   ├── verify_phase1.py           # Phase 1 done-criteria check
 │   └── apply_phase1_sqlite.py     # stdlib-only mirror (no SQLAlchemy needed)
@@ -184,40 +232,29 @@ PL-V1/
 
 ## Data Disclaimer
 
-- The **pilot corridor Almora → Dwarahat** now runs on **real-sourced** data:
-  a digitised operator timetable (`real_schedule`), hand-mapped route segments
-  (`real`), live Open-Meteo weather (`open_meteo`), and community sightings
-  (`community_report`). Every row carries an honest `source` tag; some fields
-  (passenger `demand_level`, segment slope/elevation) are **clearly-flagged
-  estimates**, not measurements. See [`data/README_real_data.md`](data/README_real_data.md).
-- **All other routes** still use **synthetic** data (tagged `source='synthetic'`/
-  `simulated`), generated for demonstration. The random generators deliberately
-  skip the pilot corridor so they can never re-pollute it.
+- **No corridor and no district is fully covered yet.** Five corridors have real roads, weather,
+  warnings, closures and mapped providers. None has a bus timetable, bus or taxi observations, or
+  landslide history. See the [coverage report](docs/coverage_report.md).
+- PahadLink **does not contact** hospitals, police or providers. In an emergency call 112 or 108.
+- Weather is model output, provider listings are not checked by us, and the hazard weights are not
+  validated. See [data sources](docs/data_sources.md).
+- The original dataset is invented. Its `real_schedule` timetable cites no source document, so it is
+  treated as demo data too.
 - Crash detection is **experimental** and uses threshold-based heuristics on
   simulated sensor data — it is not production-grade.
 - Offline relay is **simulated** (a local queue + fake nearby-device list); no
   real Bluetooth mesh or BLE/Wi-Fi Direct relay is implemented.
 - No predictions in this prototype are validated against real-world outcomes.
 
-## Real-data layer (Phase 1)
+## Earlier Phase 1 scripts
 
-To build/verify the real corridor data (idempotent):
-
-```bash
-python -m backend.apply_phase1        # real segments + timetable, purge synthetic on corridor
-python -m scripts.verify_phase1       # exit 0 = PASS (no NULL / no synthetic on corridor)
-python scripts/poll_open_meteo.py --backfill 14   # real weather (free, no API key)
-python scripts/import_community_reports.py         # load community sightings CSV
-```
-
-No SQLAlchemy installed? Use the stdlib mirror: `python scripts/apply_phase1_sqlite.py`.
-Full provenance and honesty notes: [`data/README_real_data.md`](data/README_real_data.md).
+`backend.apply_phase1`, `scripts/apply_phase1_sqlite.py` and `scripts.verify_phase1` still work, on
+the demo dataset only. Background: [`data/README_real_data.md`](data/README_real_data.md).
 
 ## Future Work
 
-- Real route/weather data integration — **started**: live on the Almora → Dwarahat
-  pilot corridor (Phase 1). Next: extend to more corridors.
-- Wire real segment risk into the Hazard Agent (schema + real segments exist; scoring is Phase 2).
+- Collect timetables, bus trips and taxi waits; validate the hazard weights against outcomes
+- Extend road coverage beyond the first five corridors
 - Mobile app with actual sensors
 - Trust/verification system for community reports (Phase 5)
 - Real offline relay using BLE/Wi-Fi Direct

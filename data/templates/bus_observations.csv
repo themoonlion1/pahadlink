@@ -1,0 +1,14 @@
+# One bus trip seen at the stand: scheduled and actual times
+# Lines starting with # are ignored. Times are IST. * = required
+#   service_date*: YYYY-MM-DD
+#   operator*: text
+#   origin*: text
+#   destination*: text
+#   scheduled_departure*: HH:MM (24 h)
+#   status*: completed | cancelled | not_seen
+#   observer_code*: text
+#   actual_departure: HH:MM (24 h)
+#   scheduled_arrival: HH:MM (24 h)
+#   actual_arrival: HH:MM (24 h)
+#   note: text
+service_date,operator,origin,destination,scheduled_departure,status,observer_code,actual_departure,scheduled_arrival,actual_arrival,note

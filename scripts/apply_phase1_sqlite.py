@@ -47,7 +47,9 @@ BAD_SOURCES = tuple(s for s in pilot.SYNTHETIC_SOURCES if s is not None)  # ('sy
 def corridor_ids(cur):
     cur.execute(
         "SELECT id, origin, destination, distance_km, terrain_type FROM routes "
-        "WHERE (origin=? AND destination=?) OR (origin=? AND destination=?) ORDER BY id",
+        "WHERE ((origin=? AND destination=?) OR (origin=? AND destination=?)) "
+        # imported OSM routes share these names but belong to backend/ingestion
+        + ("AND dataset IS NOT 'pilot' " if col_exists(cur, "routes", "dataset") else "") + "ORDER BY id",
         (pilot.PILOT_ORIGIN, pilot.PILOT_DESTINATION, pilot.PILOT_DESTINATION, pilot.PILOT_ORIGIN),
     )
     routes = cur.fetchall()

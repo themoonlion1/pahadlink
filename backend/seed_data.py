@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta
 import random
 
-from .database import SessionLocal
+from .database import SessionLocal, engine, require_local_database
 from . import models
+from .migrate_real_data import classify_legacy
 
 
 def get_or_create_route(
@@ -17,7 +18,8 @@ def get_or_create_route(
         db.query(models.Route)
         .filter(
             models.Route.origin == origin,
-            models.Route.destination == destination
+            models.Route.destination == destination,
+            models.Route.dataset.is_distinct_from("pilot")    # never attach random rows to a real road
         )
         .first()
     )
@@ -38,6 +40,7 @@ def get_or_create_route(
 
 
 def seed_database():
+    require_local_database()
 
     db = SessionLocal()
 
@@ -177,6 +180,7 @@ def seed_database():
         # --------------------------------------------------
 
         db.commit()
+        classify_legacy(engine)   # label everything above as synthetic demo data
 
         print("Sample data inserted successfully.")
 

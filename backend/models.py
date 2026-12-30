@@ -1,9 +1,33 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, ForeignKey
-from sqlalchemy.orm import relationship
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text, ForeignKey, Index
+from sqlalchemy.orm import declared_attr, relationship
 from datetime import datetime
 from .database import Base
 
-class Route(Base):
+
+class ProvenanceMixin:
+    """
+    Where a row came from and how far to trust it. Vocabulary: backend/provenance.py.
+
+    ``external_id`` is the source's own stable identifier. The unique index on
+    (source, external_id) is what makes imports repeatable: re-running an importer
+    updates the existing row instead of adding another. Rows without an external_id
+    (all legacy demo rows) are exempt, because SQLite treats NULLs as distinct.
+    """
+    dataset = Column(String, nullable=True)               # pilot | demo
+    data_class = Column(String, nullable=True)            # measured | reported | estimated | forecast | synthetic | simulated
+    source = Column(String, nullable=True)
+    source_ref = Column(String, nullable=True)            # URL, document or notebook reference
+    external_id = Column(String, nullable=True)
+    verification_status = Column(String, nullable=True)   # official | verified | open_data | unverified
+    observed_at = Column(DateTime, nullable=True)         # when it was true (IST)
+    imported_at = Column(DateTime, nullable=True)         # when this row was first imported (IST)
+    last_seen_at = Column(DateTime, nullable=True)        # last import that still contained it (IST)
+
+    @declared_attr.directive
+    def __table_args__(cls):
+        return (Index(f"ux_{cls.__tablename__}_source_ext", "source", "external_id", unique=True),)
+
+class Route(ProvenanceMixin, Base):
     __tablename__ = "routes"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -14,8 +38,13 @@ class Route(Base):
     elevation_m = Column(Float, nullable=True)        # NEW: average elevation in meters
     slope_degree = Column(Float, nullable=True)       # NEW: average slope in degrees
     base_hazard_score = Column(Integer)
+    # --- imported (pilot) routes only ---
+    corridor_key = Column(String, nullable=True, index=True)   # e.g. "almora-dwarahat"
+    variant = Column(String, nullable=True)                    # e.g. "via Someshwar"
+    districts = Column(String, nullable=True)                  # comma-separated, in travel order
+    road_refs = Column(String, nullable=True)                  # e.g. "NH109, SH 58"
 
-class RouteSegment(Base):
+class RouteSegment(ProvenanceMixin, Base):
     __tablename__ = "route_segments"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -34,8 +63,14 @@ class RouteSegment(Base):
     risk_level = Column(String, nullable=True)
     source = Column(String, nullable=True)   # "real" (hand-mapped) | "synthetic" (random generator) | None
     last_updated = Column(DateTime, default=datetime.utcnow)
+    # --- imported (pilot) segments only ---
+    district = Column(String, nullable=True)
+    road_ref = Column(String, nullable=True)
+    geometry = Column(Text, nullable=True)            # JSON [[lat, lon], ...]
+    start_km = Column(Float, nullable=True)           # distance from the route's origin
+    weather_key = Column(String, nullable=True, index=True)   # -> WeatherObservation.grid_key
 
-class WeatherObservation(Base):
+class WeatherObservation(ProvenanceMixin, Base):
     __tablename__ = "weather_observations"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -46,10 +81,11 @@ class WeatherObservation(Base):
     temperature_c = Column(Float)
     wind_speed_kmh = Column(Float)
     snow_flag = Column(Boolean, default=False)
+    grid_key = Column(String, nullable=True, index=True)      # "29.60,79.70"; shared by nearby segments
     confidence = Column(Float, nullable=True)         # 0.0 to 1.0
     source = Column(String, nullable=True)            # e.g., "simulated", "user_report", "sensor"
 
-class Incident(Base):
+class Incident(ProvenanceMixin, Base):
     __tablename__ = "incidents"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -61,7 +97,7 @@ class Incident(Base):
     confidence = Column(Float, nullable=True)
     source = Column(String, nullable=True)
 
-class VehicleAvailability(Base):
+class VehicleAvailability(ProvenanceMixin, Base):
     __tablename__ = "vehicle_availability"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -96,7 +132,7 @@ class OfflineMessage(Base):
     is_synced = Column(Boolean, default=False)
     synced_at = Column(DateTime, nullable=True)
 
-class ServiceProvider(Base):
+class ServiceProvider(ProvenanceMixin, Base):
     __tablename__ = "service_providers"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -106,10 +142,13 @@ class ServiceProvider(Base):
     longitude = Column(Float)
     phone = Column(String, nullable=True)
     is_verified = Column(Boolean, default=False)
-    trust_score = Column(Float, default=0.5)
+    trust_score = Column(Float, nullable=True)        # NULL = not rated (never defaulted)
     availability = Column(String, nullable=True)
-    response_radius_km = Column(Float, default=10.0)
+    response_radius_km = Column(Float, nullable=True) # NULL = unknown
     description = Column(Text, nullable=True)
+    subtype = Column(String, nullable=True)           # hospital, clinic, pharmacy ... (source's own category)
+    district = Column(String, nullable=True)
+    address = Column(String, nullable=True)
 
 class HelpRequest(Base):
     __tablename__ = "help_requests"
@@ -138,7 +177,7 @@ class ConnectivityEvent(Base):
     timestamp = Column(DateTime, default=datetime.utcnow)
     details = Column(Text, nullable=True)
 
-class CommunityReport(Base):
+class CommunityReport(ProvenanceMixin, Base):
     __tablename__ = "community_reports"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -184,17 +223,17 @@ class RiskAssessment(Base):
     # Optional explanation text
     explanation = Column(Text, nullable=True)
 
-class TransitOperator(Base):
+class TransitOperator(ProvenanceMixin, Base):
     __tablename__ = "transit_operators"
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String)
     operator_type = Column(String)  # government_bus, private_bus, shared_taxi, local_taxi, community_transport
     contact_info = Column(String, nullable=True)
-    reliability_score = Column(Float, default=0.7)  # 0.0 to 1.0
+    reliability_score = Column(Float, nullable=True)  # 0.0 to 1.0; NULL = never assessed
     is_verified = Column(Boolean, default=False)
 
-class TransitRoute(Base):
+class TransitRoute(ProvenanceMixin, Base):
     __tablename__ = "transit_routes"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -207,7 +246,7 @@ class TransitRoute(Base):
     terrain_type = Column(String, nullable=True)
     base_hazard_score = Column(Integer, nullable=True)
 
-class TransitStop(Base):
+class TransitStop(ProvenanceMixin, Base):
     __tablename__ = "transit_stops"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -218,7 +257,7 @@ class TransitStop(Base):
     sequence = Column(Integer)           # 0-based order
     is_major = Column(Boolean, default=False)
 
-class TransitVehicle(Base):
+class TransitVehicle(ProvenanceMixin, Base):
     __tablename__ = "transit_vehicles"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -231,7 +270,7 @@ class TransitVehicle(Base):
     last_location_lon = Column(Float, nullable=True)
     last_updated = Column(DateTime, nullable=True)
 
-class TransitSchedule(Base):
+class TransitSchedule(ProvenanceMixin, Base):
     __tablename__ = "transit_schedules"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -242,7 +281,7 @@ class TransitSchedule(Base):
     frequency_minutes = Column(Integer, nullable=True)  # for semi-scheduled services
     status = Column(String, default="active")  # active, inactive, cancelled
 
-class TransitTrip(Base):
+class TransitTrip(ProvenanceMixin, Base):
     __tablename__ = "transit_trips"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -256,7 +295,7 @@ class TransitTrip(Base):
     current_location_lat = Column(Float, nullable=True)
     current_location_lon = Column(Float, nullable=True)
 
-class TransitObservation(Base):
+class TransitObservation(ProvenanceMixin, Base):
     __tablename__ = "transit_observations"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -282,4 +321,142 @@ class TransitPrediction(Base):
     confidence = Column(Float)
     source = Column(String)              # statistical_model, ml_model, user_report
     timestamp = Column(DateTime, default=datetime.utcnow)
-    valid_until = Column(DateTime, nullable=True)    
+    valid_until = Column(DateTime, nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Real-data tables (populated only by backend/ingestion; no demo generator writes here)
+# ---------------------------------------------------------------------------
+class District(ProvenanceMixin, Base):
+    __tablename__ = "districts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, index=True)
+    lgd_code = Column(String, index=True)     # Local Government Directory code, used by CAP alerts
+    geometry = Column(Text)                   # JSON list of outer rings [[lat, lon], ...]
+
+
+class Place(ProvenanceMixin, Base):
+    __tablename__ = "places"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, index=True)
+    place_type = Column(String)               # city, town, village
+    latitude = Column(Float)
+    longitude = Column(Float)
+    district = Column(String, nullable=True, index=True)
+
+
+class OfficialWarning(ProvenanceMixin, Base):
+    __tablename__ = "official_warnings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event = Column(String)
+    severity = Column(String, nullable=True)  # CAP: Extreme, Severe, Moderate, Minor, Unknown
+    certainty = Column(String, nullable=True)
+    headline = Column(Text, nullable=True)
+    instruction = Column(Text, nullable=True)
+    sender = Column(String, nullable=True)
+    districts = Column(String, nullable=True)  # ",Almora,Nainital," - delimited for exact LIKE matching
+    effective_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+
+
+class RoadClosure(ProvenanceMixin, Base):
+    __tablename__ = "road_closures"
+
+    id = Column(Integer, primary_key=True, index=True)
+    road_name = Column(String)
+    road_code = Column(String, nullable=True)
+    road_type = Column(String, nullable=True)   # NH, SH, MDR, ODR, VR ...
+    km_text = Column(String, nullable=True)
+    district = Column(String, nullable=True, index=True)
+    division = Column(String, nullable=True)
+    department = Column(String, nullable=True)
+    status = Column(String)                     # closed, partial, open, unknown
+    closed_at = Column(DateTime, nullable=True)
+    opened_at = Column(DateTime, nullable=True)            # only once actually reopened
+    expected_open_at = Column(DateTime, nullable=True)     # while still closed
+    reason = Column(String, nullable=True)
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+
+
+class LandslideEvent(ProvenanceMixin, Base):
+    __tablename__ = "landslide_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_date = Column(DateTime, nullable=True)
+    latitude = Column(Float)
+    longitude = Column(Float)
+    location_accuracy_km = Column(Float, nullable=True)
+    district = Column(String, nullable=True)
+    trigger = Column(String, nullable=True)
+    description = Column(Text, nullable=True)
+
+
+class TaxiObservation(ProvenanceMixin, Base):
+    __tablename__ = "taxi_observations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    origin = Column(String, index=True)
+    destination = Column(String, index=True)
+    stand = Column(String, nullable=True)
+    vehicles_waiting = Column(Integer, nullable=True)
+    wait_minutes = Column(Float, nullable=True)   # arrival at stand -> vehicle departed; NULL = gave up / unknown
+    departed = Column(Boolean, nullable=True)
+    fare_inr = Column(Float, nullable=True)
+    operator = Column(String, nullable=True)
+
+
+class ProviderObservation(ProvenanceMixin, Base):
+    __tablename__ = "provider_observations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    provider_id = Column(Integer, ForeignKey("service_providers.id"))
+    available = Column(Boolean, nullable=True)
+    response_minutes = Column(Float, nullable=True)
+    note = Column(Text, nullable=True)
+
+
+class ImportRun(Base):
+    """One row per importer execution: the audit trail behind "last updated"."""
+    __tablename__ = "import_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    pipeline = Column(String, index=True)
+    source = Column(String)
+    source_ref = Column(String, nullable=True)
+    started_at = Column(DateTime)
+    finished_at = Column(DateTime, nullable=True)
+    status = Column(String)                       # success, partial, failed
+    fetched = Column(Integer, default=0)
+    inserted = Column(Integer, default=0)
+    updated = Column(Integer, default=0)
+    unchanged = Column(Integer, default=0)
+    rejected = Column(Integer, default=0)
+    message = Column(Text, nullable=True)
+
+
+# Derived from the tables above by backend/ingestion/matching.py and rebuilt in full on every
+# run, so these hold inferences only - never the sole copy of anything.
+class SegmentLink(Base):
+    """A closure or landslide record tied to the road segment(s) it probably affects."""
+    __tablename__ = "segment_links"
+
+    id = Column(Integer, primary_key=True, index=True)
+    segment_id = Column(Integer, ForeignKey("route_segments.id"), index=True)
+    kind = Column(String, index=True)        # closure, landslide
+    record_id = Column(Integer, index=True)
+    basis = Column(String)                   # how the match was made, in words
+
+
+class RoutePlace(Base):
+    """A mapped place the corridor passes, in travel order."""
+    __tablename__ = "route_places"
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("routes.id"), index=True)
+    place_id = Column(Integer, ForeignKey("places.id"))
+    km = Column(Float)
+    offset_km = Column(Float)

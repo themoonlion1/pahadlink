@@ -60,6 +60,7 @@ class ConnectivityAgent:
         unsynced_count = len(self.get_unsynced_messages())
         nearby_devices = self.discover_nearby_devices()
         return {
+            "simulated": True,      # a demo state machine, not anyone's real signal
             "state": state,
             "unsynced_messages": unsynced_count,
             "nearby_devices": nearby_devices,

@@ -1,7 +1,13 @@
 import math
-from datetime import datetime
 from sqlalchemy.orm import Session
 from backend import models
+from backend.provenance import now_ist, provenance_dict, visible
+
+# National / state helplines. Shown with every request because PahadLink itself contacts nobody.
+EMERGENCY_NUMBERS = [
+    {"name": "Emergency (police, fire, ambulance)", "number": "112"},
+    {"name": "Ambulance", "number": "108"},
+]
 
 class AssistanceAgent:
     # Not every problem has its own provider category in the directory. "police" is the
@@ -15,8 +21,8 @@ class AssistanceAgent:
     # says plainly that it is not what was asked for.
     PROBLEM_TYPE_FALLBACKS = {
         "police": ["towing", "medical", "general"],
-        "accident": ["towing", "medical", "general"],
-        "medical": ["general"],
+        "accident": ["police", "medical", "towing", "general"],
+        "medical": ["pharmacy", "general"],
         "mechanic": ["towing", "puncture", "general"],
         "puncture": ["mechanic", "general"],
         "fuel": ["general", "mechanic"],
@@ -44,7 +50,8 @@ class AssistanceAgent:
 
     def find_nearby_providers(self, lat: float, lon: float, service_type: str = None, radius_km: float = 20.0):
         """Return list of providers near a location, optionally filtered by service type."""
-        providers = self.db.query(models.ServiceProvider).all()
+        # visible(): a simulated demo provider must never answer a real request.
+        providers = self.db.query(models.ServiceProvider).filter(visible(models.ServiceProvider)).all()
         results = []
         for provider in providers:
             if service_type and provider.service_type != service_type:
@@ -56,7 +63,7 @@ class AssistanceAgent:
                     "distance_km": round(dist, 2)
                 })
         # Sort by distance, then trust score (higher better)
-        results.sort(key=lambda x: (x["distance_km"], -x["provider"].trust_score))
+        results.sort(key=lambda x: (x["distance_km"], -(x["provider"].trust_score or 0)))
         return results
 
     def find_providers_for_problem(self, lat: float, lon: float, problem_type: str,
@@ -106,6 +113,37 @@ class AssistanceAgent:
             "radius_km": radii[-1],
         }
 
+    def _field_checks(self, provider_id):
+        """What people found when they checked this provider (None = never checked)."""
+        rows = self.db.query(models.ProviderObservation).filter(
+            visible(models.ProviderObservation),
+            models.ProviderObservation.provider_id == provider_id).all()
+        if not rows:
+            return None
+        times = sorted(r.response_minutes for r in rows if r.response_minutes is not None)
+        return {
+            "checks": len(rows), "available": sum(1 for r in rows if r.available),
+            "last_checked": max(r.observed_at for r in rows).isoformat(),
+            # One or two timings say little about the next one, so they are not summarised.
+            "median_response_minutes": times[len(times) // 2] if len(times) >= 3 else None}
+
+    def _describe(self, match):
+        p = match["provider"]
+        return {
+            "id": p.id, "name": p.name, "service_type": p.service_type, "subtype": p.subtype,
+            "distance_km": match["distance_km"], "latitude": p.latitude, "longitude": p.longitude,
+            "trust_score": p.trust_score, "phone": p.phone, "availability": p.availability,
+            "is_verified": bool(p.is_verified), "field_checks": self._field_checks(p.id),
+            "provenance": provenance_dict(p, "providers")}
+
+    @staticmethod
+    def _rank(nearby, problem_type, severity):
+        """In a serious medical emergency a hospital outranks a somewhat nearer clinic."""
+        if problem_type == "medical" and severity >= 3:
+            return sorted(nearby, key=lambda x: (
+                x["distance_km"] - (10 if x["provider"].subtype == "hospital" else 0)))
+        return nearby
+
     def create_help_request(self, location_lat: float, location_lon: float, problem_type: str, severity: int, description: str = None, user_id=None):
         # Create help request record
         help_req = models.HelpRequest(
@@ -116,8 +154,8 @@ class AssistanceAgent:
             severity=severity,
             description=description,
             status="pending",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=now_ist(),
+            updated_at=now_ist(),
         )
         self.db.add(help_req)
         self.db.commit()
@@ -127,7 +165,10 @@ class AssistanceAgent:
         nearby, match = self.find_providers_for_problem(
             location_lat, location_lon, problem_type
         )
+        contact = {"notified": False, "emergency_numbers": EMERGENCY_NUMBERS,
+                   "contact_note": "PahadLink has not contacted anyone. Call the provider or an emergency number yourself."}
         if nearby:
+            nearby = self._rank(nearby, problem_type, severity)
             # Assign best provider
             best = nearby[0]
             help_req.matched_provider_id = best["provider"].id
@@ -137,14 +178,10 @@ class AssistanceAgent:
             return {
                 "success": True,
                 "help_request_id": help_req.id,
-                "matched_provider": {
-                    "id": best["provider"].id,
-                    "name": best["provider"].name,
-                    "service_type": best["provider"].service_type,
-                    "distance_km": best["distance_km"],
-                    "trust_score": best["provider"].trust_score,
-                    "phone": best["provider"].phone,
-                },
+                **contact,
+                "matched_provider": self._describe(best),
+                # Straight-line distances, so offer others: the nearest may be across a valley.
+                "alternatives": [self._describe(m) for m in nearby[1:4]],
                 "all_nearby_count": len(nearby),
                 "match": match,
                 # Say so when the responder is not the category that was asked for,
@@ -160,12 +197,14 @@ class AssistanceAgent:
             return {
                 "success": True,
                 "help_request_id": help_req.id,
+                **contact,
                 "matched_provider": None,
+                "alternatives": [],
                 "all_nearby_count": 0,
                 "match": match,
                 "message": (
                     f"No providers of any type found within {match['radius_km']:.0f} km. "
-                    f"Request saved for manual dispatch."
+                    f"The request was saved, but nobody has been contacted."
                 ),
             }
 

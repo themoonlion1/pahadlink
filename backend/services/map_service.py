@@ -1,7 +1,7 @@
-import folium
 from sqlalchemy.orm import Session
 from backend import models
 from backend.agents.hazard import HazardAgent
+from backend.provenance import PILOT, visible
 
 # Approximate coordinates for towns in Uttarakhand
 TOWN_COORDS = {
@@ -64,7 +64,7 @@ def get_route_risk_data(db: Session, origin: str = None, destination: str = None
     match is the right one.
     """
     hazard_agent = HazardAgent(db)
-    query = db.query(models.Route)
+    query = db.query(models.Route).filter(visible(models.Route))
     if origin:
         query = query.filter(models.Route.origin == origin)
     if destination:
@@ -75,12 +75,19 @@ def get_route_risk_data(db: Session, origin: str = None, destination: str = None
         try:
             # Pure read: the map renders many routes on every refresh, so we must not
             # write a RiskAssessment row per route per load. Segments aren't needed here.
-            risk = hazard_agent.compute_risk_score(route, persist=False, include_segments=False)
+            imported = route.dataset == PILOT
+            risk = hazard_agent.compute_risk_score(route, persist=False, include_segments=imported)
         except Exception as e:
             print(f"Error computing risk for {route.origin}->{route.destination}: {e}")
             continue
-        origin_coords = TOWN_COORDS.get(route.origin)
-        dest_coords = TOWN_COORDS.get(route.destination)
+        if imported:       # surveyed-by-mappers road line, not a straight line between towns
+            lines = [s.pop("geometry") for s in risk["segments"]]
+            for seg, line in zip(risk["segments"], lines):
+                seg["line"] = line[::max(1, len(line) // 25)] + [line[-1]]    # thinned for display
+            origin_coords, dest_coords = lines[0][0], lines[-1][-1]
+        else:
+            origin_coords = TOWN_COORDS.get(route.origin)
+            dest_coords = TOWN_COORDS.get(route.destination)
         data.append({
             "route_id": route.id,
             "origin": route.origin,
@@ -93,6 +100,13 @@ def get_route_risk_data(db: Session, origin: str = None, destination: str = None
             "reasons": risk.get("reasons", []),
             "origin_coords": origin_coords,
             "dest_coords": dest_coords,
+            "dataset": route.dataset, "data_class": route.data_class, "source": route.source,
+            "variant": route.variant, "districts": route.districts, "road_refs": route.road_refs,
+            "evidence": risk.get("evidence"), "worst_segment": risk.get("worst_segment"),
+            # Factor-level detail only for a single corridor: the overview needs just the line.
+            "segments": [s if origin and destination else
+                         {k: s[k] for k in ("segment_index", "risk_score", "risk_level", "line")}
+                         for s in risk["segments"]] if imported else [],
         })
     return data
 
@@ -101,6 +115,7 @@ def create_risk_map(db: Session):
     Build a Folium map centered on Uttarakhand with routes colored by risk.
     Returns the map object.
     """
+    import folium       # only this local helper needs it; the hosted API does not install it
     m = folium.Map(location=[30.0, 79.5], zoom_start=8)
 
     # Add all town markers
@@ -132,7 +147,7 @@ def create_risk_map(db: Session):
 
         popup_text = f"{route['origin']} → {route['destination']}<br>Risk: {route['risk_score']} ({route['status']})"
         folium.PolyLine(
-            locations=[origin_coords, dest_coords],
+            locations=[p for s in route["segments"] for p in s["line"]] or [origin_coords, dest_coords],
             color=color,
             weight=3,
             opacity=0.7,
