@@ -107,7 +107,10 @@ def district_coverage(db):
 
 
 def source_status(db):
-    """Every known source with its terms and its last run, for the UI and the CLI."""
+    """
+    Every known source with its terms and its last run. Public, so without ImportRun.message:
+    rejected field rows are quoted there and can contain names and phone numbers.
+    """
     out = []
     for key, info in SOURCES.items():
         runs = {}
@@ -115,7 +118,7 @@ def source_status(db):
                 models.ImportRun.started_at):
             runs[run.pipeline] = {
                 "status": run.status, "finished_at": run.finished_at.isoformat(),
-                "age_hours": age_hours(run.finished_at), "message": run.message}
+                "age_hours": age_hours(run.finished_at)}
         out.append({"key": key, **info, "last_runs": runs})
     return out
 

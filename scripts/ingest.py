@@ -20,12 +20,16 @@ import argparse
 import sys
 from pathlib import Path
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from backend.database import SessionLocal, describe, engine
+from backend.hosting import DATABASE_DOWN
 from backend.ingestion import closures, matching, osm, roads, warnings_feed, weather
 from backend.ingestion.common import SourceError
 from backend.ingestion.corridors import DISTRICTS
 from backend.ingestion.csv_import import KINDS, import_csv, visit_list, write_templates
 from backend.migrate_real_data import migrate, missing_schema
+from backend.models import Route
 
 PIPELINES = {
     "districts": lambda db, a: osm.import_districts(db),
@@ -60,6 +64,13 @@ def run_pipelines(db, names, args):
         except SourceError as exc:
             failed.append(name)
             print(f"  {name:<27}FAILED   {exc}\n      Existing data was kept.")
+        except DATABASE_DOWN:
+            raise               # nothing else can work either
+        except Exception as exc:
+            # e.g. a field missing from the reply, or a value the database rejects. import_run has
+            # already rolled back and recorded it.
+            failed.append(name)
+            print(f"  {name:<27}FAILED   unexpected data ({type(exc).__name__}: {exc})\n      Existing data was kept.")
     return 1 if failed else 0
 
 
@@ -78,6 +89,14 @@ def run_csv(db, args):
 
 
 def main(argv=None):
+    try:
+        return run(argv)
+    except SQLAlchemyError as exc:
+        print(f"ERROR: database problem ({type(exc).__name__}). Check that {describe()} is reachable.")
+        return 1
+
+
+def run(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ["setup", "refresh", *PIPELINES, "templates", "status", "coverage"]:
@@ -127,6 +146,12 @@ def main(argv=None):
             else:
                 print(coverage.status_text(db))
             return 0
+        if args.command == "refresh" and not db.query(Route.id).filter(Route.corridor_key.isnot(None)).first():
+            # On a new hosted database the schedule can fire before the first import. Writing half
+            # the data then would make scripts/copy_to_hosted.py refuse to run.
+            print("No corridors imported yet, so nothing was refreshed or written. On a new hosted database "
+                  "this is expected until the local data is copied: python -m scripts.copy_to_hosted")
+            return 1
         names = {"setup": SETUP, "refresh": REFRESH}.get(args.command, [args.command])
         if args.command in RELINK:
             names = names + ["matching"]

@@ -1,0 +1,53 @@
+# Render Blueprint for the controlled beta: API, Postgres and the scheduled refresh.
+# Steps, costs and checks: docs/DEPLOYMENT.md. Contains no secrets; Render asks for them.
+
+databases:
+  - name: pahadlink-beta-db
+    plan: 0.1c-256mb          # paid on purpose: a free database is deleted after 30 days + 14 grace
+    diskSizeGB: 1
+    region: singapore         # nearest Render region to Uttarakhand; cannot be changed later
+    postgresMajorVersion: "18"
+    databaseName: pahadlink
+    ipAllowList: []           # no access from the internet; docs explain the temporary exception
+
+services:
+  - type: web
+    name: pahadlink-beta-api
+    runtime: python
+    region: singapore
+    plan: 0.5c-512mb          # free instances sleep, and cannot run preDeployCommand
+    buildCommand: pip install -r requirements-backend.txt
+    preDeployCommand: python -m backend.migrate_real_data
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: "off"  # deploy by hand, after review
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pahadlink-beta-db
+          property: connectionString
+      - key: PAHADLINK_DATA_MODE
+        value: pilot
+      - key: PAHADLINK_BETA_CODE
+        sync: false
+      - key: PAHADLINK_CORS_ORIGINS
+        sync: false
+
+  - type: cron
+    name: pahadlink-beta-refresh
+    runtime: python
+    region: singapore
+    plan: 0.5c-512mb
+    # UTC. Warnings go stale after 3 hours. Until the data is copied (docs/DEPLOYMENT.md, step 3)
+    # each run stops with "No corridors imported yet", writes nothing and shows as failed.
+    schedule: "15 */2 * * *"
+    buildCommand: pip install -r requirements-backend.txt
+    startCommand: python -m scripts.ingest refresh
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pahadlink-beta-db
+          property: connectionString
+      - key: PAHADLINK_DATA_MODE
+        value: pilot

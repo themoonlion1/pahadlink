@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta
-from backend.database import SessionLocal
+from backend.database import SessionLocal, require_local_database
 from backend import models
 from backend.agents.coordinator import CoordinatorAgent
 
+require_local_database()      # writes test rows
 db = SessionLocal()
 coordinator = CoordinatorAgent(db)
 

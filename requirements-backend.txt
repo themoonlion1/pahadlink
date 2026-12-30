@@ -1,0 +1,8 @@
+# What the hosted API and its scheduled jobs need, pinned to the versions the tests ran with.
+# requirements.txt adds the dashboard, model training and tests for local work.
+fastapi==0.141.1
+uvicorn[standard]==0.52.2
+SQLAlchemy==2.0.52
+psycopg[binary]==3.3.11
+requests==2.34.2
+numpy==2.5.2

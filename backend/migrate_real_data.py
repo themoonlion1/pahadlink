@@ -9,7 +9,11 @@ What it does, in order:
   3. Labels rows that have no ``dataset`` (everything that predates this migration) as
      demo data, with an honest data_class. The original ``source`` tag is left untouched.
 
+Steps 2 and 3 are one transaction: if any statement fails, the database is as it was before.
 Safe to re-run: with nothing to do it makes no backup and changes nothing.
+
+Render runs this before each deploy (render.yaml). There it only creates or extends tables, and
+a failure stops the deploy. Backups are Render's job: see docs/DEPLOYMENT.md.
 
 Run:  python -m backend.migrate_real_data
 """
@@ -48,8 +52,9 @@ LEGACY_RULES = [
 ]
 
 
-def missing_schema(engine):
-    insp = inspect(engine)
+def missing_schema(bind):
+    """(names of missing tables, [(table, missing column)]) for an engine or a connection."""
+    insp = inspect(bind)
     tables = set(insp.get_table_names())
     new_tables = [t.name for t in Base.metadata.sorted_tables if t.name not in tables]
     new_columns = []
@@ -83,13 +88,17 @@ def backup(engine):
 
 def classify_legacy(engine) -> int:
     """Label rows with no dataset. Also called by the demo generators after they run."""
-    changed = 0
     with engine.begin() as conn:
-        for table, condition, data_class, verification, dataset in LEGACY_RULES:
-            changed += conn.execute(text(
-                f"UPDATE {table} SET dataset = :ds, data_class = :dc, "
-                f"verification_status = :vs WHERE dataset IS NULL AND ({condition})"
-            ), {"ds": dataset, "dc": data_class, "vs": verification}).rowcount
+        return _classify(conn)
+
+
+def _classify(conn) -> int:
+    changed = 0
+    for table, condition, data_class, verification, dataset in LEGACY_RULES:
+        changed += conn.execute(text(
+            f"UPDATE {table} SET dataset = :ds, data_class = :dc, "
+            f"verification_status = :vs WHERE dataset IS NULL AND ({condition})"
+        ), {"ds": dataset, "dc": data_class, "vs": verification}).rowcount
     return changed
 
 
@@ -108,16 +117,18 @@ def migrate(engine=None, make_backup=True) -> dict:
 
     saved = backup(engine) if make_backup else None
     with engine.begin() as conn:
+        if engine.dialect.name == "sqlite":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")  # Python's driver would commit each ALTER by itself
         for table, column in new_columns:
             conn.execute(text(
                 f"ALTER TABLE {table.name} ADD COLUMN {column.name} "
                 f"{column.type.compile(engine.dialect)}"))
-    Base.metadata.create_all(bind=engine)            # new tables (with their indexes)
-    for table in Base.metadata.sorted_tables:        # new indexes on pre-existing tables
-        for index in table.indexes:
-            index.create(bind=engine, checkfirst=True)
-    return {"backup": saved, "tables": new_tables, "columns": len(new_columns),
-            "labelled": classify_legacy(engine)}
+        Base.metadata.create_all(bind=conn)          # new tables (with their indexes)
+        for table in Base.metadata.sorted_tables:    # new indexes on pre-existing tables
+            for index in table.indexes:
+                index.create(bind=conn, checkfirst=True)
+        labelled = _classify(conn)
+    return {"backup": saved, "tables": new_tables, "columns": len(new_columns), "labelled": labelled}
 
 
 def main():

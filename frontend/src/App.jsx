@@ -8,49 +8,7 @@ import {
   ArrowLeftRight, Circle, CheckCircle2, Info, Loader2
 } from "lucide-react";
 import { DataChip, DemoBanner, RouteMap, SegmentList, SourceList } from "./provenance.jsx";
-
-// ---------------------------------------------------------------------------
-// API layer — every call here hits your real FastAPI backend. Nothing in this
-// file is hardcoded demo data; if the backend has no data for something, the
-// UI says so instead of making it up.
-// ---------------------------------------------------------------------------
-
-// Empty by default, so requests go to this app's own origin ("/api/...") and Vite's
-// dev proxy forwards them to FastAPI — see vite.config.js. That keeps the browser
-// same-origin and takes CORS out of the picture entirely. Set VITE_API_BASE only when
-// pointing at a backend somewhere else (see .env.example).
-const API_BASE = import.meta.env.VITE_API_BASE ?? "";
-
-// fetch() rejects with a bare "Failed to fetch" when it cannot reach the server at all,
-// which is indistinguishable from a hundred other problems. Name the likely cause.
-const UNREACHABLE =
-  "the backend isn't reachable. Start it with: uvicorn backend.main:app --reload";
-
-async function request(path, init) {
-  let resp;
-  try {
-    resp = await fetch(`${API_BASE}${path}`, init);
-  } catch {
-    throw new Error(UNREACHABLE);
-  }
-  if (!resp.ok) {
-    const body = await resp.json().catch(() => ({}));
-    throw new Error(body.detail || `request failed (${resp.status})`);
-  }
-  return resp.json();
-}
-
-async function apiGet(path) {
-  return request(path);
-}
-
-async function apiPost(path, body) {
-  return request(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
+import { apiGet, apiPost, CODE_NEEDED, tryCode } from "./api.js";
 
 // Falls back to Almora town if the browser denies/lacks geolocation. That is a placeholder,
 // not a position: every screen that uses it must say so (see `approximate`).
@@ -86,6 +44,10 @@ function riskLevelFromStatus(status) {
   if (!status) return null;
   return status.replace(" Risk", "");
 }
+
+// "Insufficient data" still carries a number, but only from terrain. Showing it would suggest
+// a judgement nobody has made.
+const isScored = (status) => / Risk$/.test(status ?? "");
 
 // A corridor can have more than one road (the pilot corridor has a 32 km mountain route
 // and a 36.8 km valley route under the same origin/destination). Picking whichever the
@@ -157,7 +119,12 @@ function JourneyPicker({ journey, setJourney, routes }) {
 }
 
 function WarningList({ feed }) {
-  if (!feed) return null;
+  if (!feed) return <p className="text-[11px] text-slate-500">Checking official warnings…</p>;
+  if (feed.failed) {
+    return (
+      <p className="text-[11px] text-red-700 bg-red-50 rounded-lg px-3 py-2">Official warnings couldn't be loaded. There may be some in force.</p>
+    );
+  }
   return (
     <div className="flex flex-col gap-2">
       {feed.warnings.map((w) => (
@@ -167,11 +134,14 @@ function WarningList({ feed }) {
           <p className="text-[10px] text-amber-800 mt-1">{w.sender} · until {clockLabel(w.expires_at)}, {new Date(w.expires_at).toLocaleDateString()}</p>
         </div>
       ))}
+      {feed.incomplete && (
+        <p className="text-[11px] text-amber-800 bg-amber-50 rounded-lg px-3 py-2">Some official alerts couldn't be read at the last check, so this list may be missing one.</p>
+      )}
       {feed.stale ? (
         <p className="text-[11px] text-red-700 bg-red-50 rounded-lg px-3 py-2">
           Official warnings {feed.last_checked ? `were last checked ${timeAgo(feed.last_checked)}` : "have never been checked"}. There may be newer ones.
         </p>
-      ) : feed.warnings.length === 0 && (
+      ) : feed.warnings.length === 0 && !feed.incomplete && (
         <p className="text-[11px] text-slate-500">No official warning in force for these districts (checked {timeAgo(feed.last_checked)}).</p>
       )}
     </div>
@@ -237,7 +207,7 @@ function ErrorNote({ message }) {
   if (!message) return null;
   return (
     <div className="bg-red-50 text-red-600 text-xs rounded-lg px-3 py-2 mt-2 mb-1">
-      Couldn't reach the PahadLink server — {message}
+      That didn't work: {message.replace(/\.$/, "")}.
     </div>
   );
 }
@@ -364,17 +334,21 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      // Clear first: until the reply arrives, the old road's weather and warnings would be
+      // showing under the new road's name.
+      setWeather(null);
+      setWarnings(null);
       try {
         const data = await apiGet(`/api/weather/latest?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`);
         if (!cancelled) setWeather(data);
       } catch {
-        if (!cancelled) setWeather({ available: false });
+        if (!cancelled) setWeather({ available: false, failed: true });
       }
       try {
         const data = await apiGet(`/api/warnings?origin=${encodeURIComponent(journey.from)}&destination=${encodeURIComponent(journey.to)}`);
         if (!cancelled) setWarnings(data);
       } catch {
-        if (!cancelled) setWarnings({ warnings: [], stale: true, last_checked: null });
+        if (!cancelled) setWarnings({ failed: true });
       }
     })();
     return () => { cancelled = true; };
@@ -431,6 +405,7 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
       OFFLINE: { label: "Offline", tone: "text-red-600" },
       RELAY_AVAILABLE: { label: "Relay Only", tone: "text-amber-600" },
       NO_RELAY: { label: "Offline", tone: "text-red-600" },
+      UNKNOWN: { label: "Not measured", tone: "text-slate-600" },
     };
     const m = map[connectivity.state] || { label: connectivity.state, tone: "text-slate-600" };
     const sub = connectivity.unsynced_messages > 0 ? `${connectivity.unsynced_messages} pending sync` : connectivity.state;
@@ -490,7 +465,7 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
                 </>
               ) : (
                 <>
-                  <p className="text-xs text-slate-400 mt-1">No reading yet</p>
+                  <p className="text-xs text-slate-400 mt-1">{!weather ? "Loading…" : weather.failed ? "Couldn't load" : "No reading yet"}</p>
                   {/* The backend now explains *why* it has nothing, which is the
                       difference between an empty state and an apparent bug. */}
                   {weather?.how_to_populate && (
@@ -510,7 +485,7 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
                     {currentRisk.status}
                   </p>
                   <p className="text-[10px] text-slate-400">
-                    Score {Math.round(currentRisk.risk_score)}/100
+                    {!isScored(currentRisk.status) ? "Too little current data to score" : `Score ${Math.round(currentRisk.risk_score)}/100`}
                     {currentRisk.variant_count > 1 && ` · worst of ${currentRisk.variant_count} routes`}
                   </p>
                   {currentRisk.evidence?.missing.length > 0 && (
@@ -525,7 +500,7 @@ function HomeScreen({ onOpenTransit, onOpenHelp, onOpenSOS, onGoMap, journey, se
               <Wifi className="w-4 h-4 text-emerald-500 mb-2" />
               <p className="text-[11px] text-slate-400">Connectivity</p>
               <p className="text-sm font-bold text-slate-600">{connMeta.label}</p>
-              <p className="text-[10px] text-slate-400">simulated state, not your phone's signal</p>
+              <p className="text-[10px] text-slate-400">{connectivity?.simulated === false ? "check your phone's signal" : "simulated state, not your phone's signal"}</p>
             </div>
           </div>
           <div className="mt-2.5"><WarningList feed={warnings} /></div>
@@ -736,7 +711,7 @@ function LiveMapScreen({ onBack, onOpenTransit, journey }) {
           {risk && (
             <div className="flex items-end justify-between gap-2 bg-white/90 px-3 py-2">
               <div>
-                <p className="text-[11px] font-bold text-slate-900">{risk.status} · {Math.round(risk.risk_score)}/100
+                <p className="text-[11px] font-bold text-slate-900">{risk.status}{isScored(risk.status) ? ` · ${Math.round(risk.risk_score)}/100` : ""}
                   <span className="font-normal text-slate-500">{risk.distance_km ? ` · ${risk.distance_km} km` : ""}{risk.variant_count > 1 ? ` · worst of ${risk.variant_count} roads` : ""}</span>
                 </p>
                 {risk.worst_segment && <p className="text-[10px] text-slate-600">Highest near km {Math.round(risk.worst_segment.start_km)}, {risk.worst_segment.district}: {risk.reasons[0]}</p>}
@@ -749,7 +724,7 @@ function LiveMapScreen({ onBack, onOpenTransit, journey }) {
           )}
         </div>
         <p className="px-4 text-[10px] text-slate-500">Colours: green low, amber moderate, red high, grey not enough data, dotted closure reported somewhere on this stretch. Road © OpenStreetMap contributors.</p>
-        <div className="px-4 mt-4"><SectionHeader title="Official Warnings" /><WarningList feed={warnings} /></div>
+        <div className="px-4 mt-4"><SectionHeader title="Official Warnings" /><WarningList feed={error ? { failed: true } : warnings} /></div>
 
         <div className="px-4 mt-4 pb-6">
           <SectionHeader title="Traveller Reports" />
@@ -795,6 +770,7 @@ function ClosureList({ feed }) {
     <div className="flex flex-col gap-2.5">
       <p className={`text-[11px] rounded-lg px-3 py-2 ${feed.stale ? "bg-red-50 text-red-700" : "bg-slate-50 text-slate-600"}`}>
         {feed.last_checked ? `PWD dashboard last checked ${timeAgo(feed.last_checked)}.` : "The PWD dashboard has never been checked."}
+        {feed.stale && " This list may be out of date."}
         {" "}Roads are matched to this corridor by the place names in them, so check the location yourself.
       </p>
       {feed.closures.length === 0 && <p className="text-xs text-slate-500">No recorded closure matched this road. Unreported closures are possible.</p>}
@@ -1200,7 +1176,7 @@ function GetHelpScreen({ onBack, onOpenSOS, journey }) {
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               {submitting ? "Searching…" : selected?.kind === "report" ? "Send Report" : "Find Help"}
             </button>
-            <p className="text-center text-[11px] text-slate-400 mt-2 mb-6">PahadLink lists nearby help. It does not contact anyone for you.</p>
+            <p className="text-center text-[11px] text-slate-400 mt-2 mb-6">PahadLink lists nearby help. It does not contact anyone for you. Your request, including the location above, is saved so we can test the beta.</p>
           </>
         )}
       </div>
@@ -1292,12 +1268,14 @@ function SOSScreen({ onBack }) {
             {sending ? (
               <>
                 <Loader2 className="w-12 h-12 text-white animate-spin mb-4" />
-                <p className="text-slate-300 text-sm">Sending your alert…</p>
+                {/* This only looks up a list. It must not read as an alert on its way to someone. */}
+                <p className="text-slate-300 text-sm">Looking up nearby help. Don't wait for this: call now.</p>
+                <EmergencyNumbers />
               </>
             ) : error ? (
               <>
                 <AlertTriangle className="w-14 h-14 text-amber-400 mb-4" />
-                <h2 className="text-white text-lg font-bold">Couldn't reach the server — call now</h2>
+                <h2 className="text-white text-lg font-bold">Couldn't look up help — call now</h2>
                 <EmergencyNumbers />
                 <p className="text-slate-400 text-sm mt-2">{error}</p>
                 <button onClick={triggerEmergency} className="mt-6 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">Try again</button>
@@ -1330,7 +1308,7 @@ function SOSScreen({ onBack }) {
                 {result?.approximate && <p className="text-amber-400 text-xs mt-2">Your location was unavailable. The distance above is from Almora town: tell the operator where you really are.</p>}
               </>
             )}
-            <button onClick={onBack} className="mt-8 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">Back to Safety</button>
+            <button onClick={onBack} className="mt-8 bg-white/10 text-white font-semibold px-6 py-3 rounded-full">Close</button>
           </>
         ) : (
           <>
@@ -1348,7 +1326,8 @@ function SOSScreen({ onBack }) {
               <span className="relative w-20 h-20 rounded-full bg-red-500 flex items-center justify-center text-white font-extrabold text-lg">SOS</span>
             </button>
             <p className="text-slate-500 text-[11px] mt-6">Release to cancel</p>
-            <p className="text-slate-300 text-xs mt-6">In danger? Call directly:</p>
+            <p className="text-amber-400 text-xs mt-6">Experimental: this lists nearby help. It does not alert anyone.</p>
+            <p className="text-slate-300 text-xs mt-3">In danger? Call directly:</p>
             <EmergencyNumbers />
           </>
         )}
@@ -1372,20 +1351,89 @@ function PlaceholderScreen({ title, icon: Icon }) {
 }
 
 // ---------------------------------------------------------------------------
+// Beta access
+// ---------------------------------------------------------------------------
+
+function BetaGate({ onUnlocked }) {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState(null);
+  const [checking, setChecking] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setChecking(true);
+    setError(null);
+    try {
+      await tryCode(code.trim());
+      onUnlocked();
+    } catch (err) {
+      setError(err.message);
+      setChecking(false);
+    }
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto flex flex-col justify-center px-6 py-8 bg-white">
+      <h1 className="text-xl font-extrabold text-slate-900">PahadLink beta</h1>
+      <p className="text-sm text-slate-600 mt-1">Enter the access code you were given.</p>
+      <form onSubmit={submit} className="mt-4">
+        <label className="text-xs text-slate-600" htmlFor="beta-code">Access code</label>
+        <input id="beta-code" type="password" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)}
+          className="w-full border border-slate-300 rounded-xl px-3 py-3 text-sm mt-1" />
+        <ErrorNote message={error} />
+        <button disabled={!code.trim() || checking}
+          className="w-full bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-500 text-white font-bold py-3 rounded-full mt-3">
+          {checking ? "Checking…" : "Continue"}
+        </button>
+      </form>
+      <p className="text-xs text-slate-600 mt-6">
+        This is a test version with missing data and unproven risk estimates. Don't rely on it for travel
+        decisions. It cannot alert anyone in an emergency. Call:
+      </p>
+      <EmergencyNumbers />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // App shell
 // ---------------------------------------------------------------------------
+
+const REFRESH_AFTER_MS = 10 * 60 * 1000;
 
 export default function PahadLinkApp() {
   const [started, setStarted] = useState(false);
   const [tab, setTab] = useState("home");
   const [pushed, setPushed] = useState(null); // 'transit' | 'help' | 'sos' | null
   const [journey, setJourney] = useState({ from: "Almora", to: "Dwarahat" });
+  const [locked, setLocked] = useState(false);
+  const [loadId, setLoadId] = useState(0);      // changing it makes the main screens load again
+
+  useEffect(() => {
+    const lock = () => setLocked(true);
+    window.addEventListener(CODE_NEEDED, lock);
+    return () => window.removeEventListener(CODE_NEEDED, lock);
+  }, []);
+
+  // Ages like "<1 h old" are worked out when data loads. A tab reopened hours later would go on
+  // showing them, so load again when the user comes back.
+  useEffect(() => {
+    let hiddenAt = null;
+    const onChange = () => {
+      if (document.hidden) hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > REFRESH_AFTER_MS) setLoadId((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
 
   let content;
-  if (!started) {
+  if (locked) {
+    content = <BetaGate onUnlocked={() => { setLocked(false); setLoadId((n) => n + 1); }} />;
+  } else if (!started) {
     content = <OnboardingScreen onStart={() => setStarted(true)} onLogin={() => setStarted(true)} />;
   } else if (pushed === "transit") {
-    content = <TransitDetailScreen onBack={() => setPushed(null)} journey={journey} />;
+    content = <TransitDetailScreen key={loadId} onBack={() => setPushed(null)} journey={journey} />;
   } else if (pushed === "help") {
     content = <GetHelpScreen onBack={() => setPushed(null)} onOpenSOS={() => setPushed("sos")} journey={journey} />;
   } else if (pushed === "sos") {
@@ -1393,6 +1441,7 @@ export default function PahadLinkApp() {
   } else if (tab === "home") {
     content = (
       <HomeScreen
+        key={loadId}
         journey={journey}
         setJourney={setJourney}
         onOpenTransit={() => setPushed("transit")}
@@ -1402,14 +1451,14 @@ export default function PahadLinkApp() {
       />
     );
   } else if (tab === "map") {
-    content = <LiveMapScreen onBack={() => setTab("home")} onOpenTransit={() => setPushed("transit")} journey={journey} />;
+    content = <LiveMapScreen key={loadId} onBack={() => setTab("home")} onOpenTransit={() => setPushed("transit")} journey={journey} />;
   } else if (tab === "bookings") {
     content = <PlaceholderScreen title="Your Bookings" icon={Calendar} />;
   } else {
     content = <PlaceholderScreen title="Your Profile" icon={CircleUserRound} />;
   }
 
-  const showBottomNav = started && !pushed;
+  const showBottomNav = started && !pushed && !locked;
 
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-slate-100 py-8">
@@ -1417,7 +1466,7 @@ export default function PahadLinkApp() {
         className="relative flex flex-col w-full bg-white overflow-hidden"
         style={{ maxWidth: 390, height: 820, borderRadius: 44, boxShadow: "0 30px 60px -20px rgba(15,23,42,0.35), 0 0 0 10px #0f172a" }}
       >
-        <DemoBanner apiGet={apiGet} />
+        <DemoBanner key={loadId} apiGet={apiGet} />
         {content}
         {showBottomNav && <BottomNav active={tab} onChange={setTab} />}
       </div>

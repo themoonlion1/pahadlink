@@ -1,6 +1,7 @@
 from datetime import datetime
 from sqlalchemy.orm import Session
 from backend import models
+from backend.hosting import hosted
 from backend.communication.offline_manager import OfflineManager
 from backend.communication.sync import SyncManager
 from backend.communication.bluetooth_mock import BluetoothMock
@@ -56,6 +57,10 @@ class ConnectivityAgent:
 
     def get_status(self):
         """Return comprehensive connectivity status."""
+        if hosted():
+            # The state machine and the device list are invented. Testers must not be shown either.
+            return {"simulated": False, "state": "UNKNOWN", "unsynced_messages": 0, "nearby_devices": [],
+                    "is_offline": False, "has_pending_sync": False}
         state = self.get_state()
         unsynced_count = len(self.get_unsynced_messages())
         nearby_devices = self.discover_nearby_devices()

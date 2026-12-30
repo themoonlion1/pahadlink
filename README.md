@@ -56,7 +56,7 @@ FastAPI Backend (port 8000)
    ```bash
    streamlit run dashboard/app.py
    ```
-7. Start the React app (a third terminal — this is the main interface):
+7. Start the React app (a third terminal — this is the main interface; needs Node 22.18+ or 24):
    ```bash
    cd frontend
    npm install
@@ -122,6 +122,12 @@ Register-ScheduledTask -TaskName "PahadLink refresh" -Action $action -Trigger $t
 
 To restore a backup, stop the backend and copy a file from `backend\backups\` over `backend\pahadlink.db`.
 
+## Hosted beta
+
+Vercel (frontend) and Render (API, Postgres, scheduled refresh): see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+It is a **controlled beta for invited testers, not an emergency service** and not production-ready.
+Local use is unchanged and still runs on `backend/pahadlink.db`.
+
 ## Pilot and demo data
 
 Real and invented records share a database but are never mixed. `PAHADLINK_DATA_MODE` picks one:
@@ -172,13 +178,15 @@ python scripts/demo.py
 | GET | `/api/risk-map-data` | Route risk data for the map (`?origin=&destination=` to scope it) |
 | POST | `/api/help/request` | Create a help request |
 | GET | `/api/connectivity/status` | Connectivity state and unsynced messages |
-| POST | `/api/connectivity/set-state` | Manually set connectivity state (demo/testing) |
+| POST | `/api/connectivity/set-state` † | Manually set connectivity state (demo/testing) |
 | POST | `/api/emergency/detect` | Detect crash from sensor data |
 | POST | `/api/emergency/respond` | Confirm/cancel an emergency event |
-| GET | `/api/emergency/events` | List recent emergency events |
-| POST | `/api/offline/message` | Store a message offline |
-| POST | `/api/offline/sync` | Sync offline messages |
+| GET | `/api/emergency/events` † | List recent emergency events |
+| POST | `/api/offline/message` † | Store a message offline |
+| POST | `/api/offline/sync` † | Sync offline messages |
 | GET | `/api/offline/status` | Offline status & nearby devices |
+
+† Simulation only; returns 403 on the hosted beta.
 
 ## Project Structure
 
@@ -219,6 +227,7 @@ PL-V1/
 │   ├── vite.config.js             # dev proxy: /api + /health -> backend
 │   └── .env.example
 ├── scripts/
+│   ├── copy_to_hosted.py          # local pilot data -> hosted Postgres
 │   ├── ingest.py                  # all real-data commands
 │   ├── demo.py
 │   ├── repair_demo_db.py          # fix demo-DB data problems; optional simulated weather
@@ -226,6 +235,8 @@ PL-V1/
 │   ├── import_community_reports.py
 │   ├── verify_phase1.py           # Phase 1 done-criteria check
 │   └── apply_phase1_sqlite.py     # stdlib-only mirror (no SQLAlchemy needed)
+├── render.yaml                    # Render: API, Postgres, scheduled refresh
+├── requirements-backend.txt       # pinned, for the hosted API only
 ├── requirements.txt
 └── README.md
 ```

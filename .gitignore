@@ -5,10 +5,13 @@ __pycache__/
 .Python
 venv/
 env/
+.venv/
+.pytest_cache/
 *.egg-info/
 
 # Database files (generated)
 *.db
+*.sqlite
 *.sqlite3
 
 # Import cache and database backups (generated)
@@ -28,6 +31,7 @@ backend/ml/hazard_model.pkl
 # Environment
 .env
 .env.*
+*.env
 !.env.example
 
 # IDE
@@ -35,3 +39,9 @@ backend/ml/hazard_model.pkl
 .idea/
 # Filled-in field collection files (may contain operators' phone numbers)
 data/field/
+
+# Hosting: local link files, database exports and SQLite side files
+.vercel/
+*.dump
+*.dir.tar.gz
+*.db-*

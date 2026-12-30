@@ -266,7 +266,7 @@ def write_provider(ctx, row, ext):
 
 def write_provider_check(ctx, row, ext):
     P, ref = models.ServiceProvider, row["provider_ref"]
-    # Providers added by CSV share their file name as source_ref, so the id is the main key.
+    # Providers added by CSV all share one source_ref, so the id is the main key.
     match = P.id == int(ref) if ref.isdigit() else P.source_ref == ref
     found = ctx.db.query(P).filter(P.dataset == PILOT, match).limit(2).all()
     if len(found) != 1:
@@ -411,7 +411,9 @@ def import_csv(db, kind, path, dry_run=False, skip_invalid=False):
     if dry_run or (errors and not skip_invalid):
         return None, len(rows), errors
     with import_run(db, f"csv:{kind}", SOURCE, Path(path).name) as run:
-        ctx = Context(db, Upserter(db, run), Path(path).name)
+        # Rows are shown to users with their source_ref, and a file name can identify the collector.
+        # The name is kept in import_runs only.
+        ctx = Context(db, Upserter(db, run), f"csv:{kind}")
         run.fetched, run.rejected = len(rows) + len(errors), len(errors)
         for line_no, key, row in rows:
             ext = kind + "|" + hashlib.sha256("|".join(key).encode()).hexdigest()[:20]

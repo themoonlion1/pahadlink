@@ -20,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_
 
+from backend.hosting import hosted
+
 IST = timezone(timedelta(hours=5, minutes=30))
 
 PILOT, DEMO = "pilot", "demo"
@@ -59,8 +61,11 @@ def data_mode() -> str:
 def visible(model):
     """
     SQL condition restricting ``model`` to the active dataset. Rows with no dataset
-    (created before the migration, or by hand in a test) stay visible in both modes.
+    (created before the migration, or by hand in a test) stay visible in both modes on a
+    local machine. On the internet an unlabelled row is not assumed to be real, so it is hidden.
     """
+    if hosted():
+        return model.dataset == data_mode()
     return or_(model.dataset == data_mode(), model.dataset.is_(None))
 
 

@@ -91,15 +91,19 @@ class Upserter:
     always keeps the first import time.
     """
 
-    def __init__(self, db, run):
+    def __init__(self, db, run, only=None):
+        """``only``: {model: condition} covering every row this import can touch, for tables
+        that grow without limit. A row outside it would fail on the unique index, not duplicate."""
         self.db, self.run, self.now = db, run, now_ist()
-        self._cache = {}
+        self._cache, self._only = {}, only or {}
 
     def _existing(self, model, source):
         key = (model, source)
         if key not in self._cache:
-            self._cache[key] = {r.external_id: r for r in self.db.query(model).filter(
-                model.source == source, model.external_id.isnot(None))}
+            query = self.db.query(model).filter(model.source == source, model.external_id.isnot(None))
+            if model in self._only:
+                query = query.filter(self._only[model])
+            self._cache[key] = {r.external_id: r for r in query}
         return self._cache[key]
 
     def __call__(self, model, source, external_id, **values):

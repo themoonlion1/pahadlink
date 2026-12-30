@@ -52,11 +52,12 @@ class SegmentRiskAssessor:
 
     # ------------------------------------------------------------- shared evidence
     def feed_state(self):
-        """Which feeds are fresh enough to rely on; a quiet stale feed is not good news."""
+        """Which feeds are fresh and complete enough to rely on; a quiet stale feed is not good news."""
         state = {}
         for name, pipeline in (("warnings", "warnings"), ("closures", "closures")):
             run = last_success(self.db, pipeline)
-            state[name] = run is not None and not is_stale(name, run.finished_at, self.now)
+            state[name] = (run is not None and run.status == "success"
+                           and not is_stale(name, run.finished_at, self.now))
         state["landslides"] = self.db.query(models.LandslideEvent.id).filter(
             visible(models.LandslideEvent)).first() is not None
         return state

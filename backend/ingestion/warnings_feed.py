@@ -57,7 +57,11 @@ def import_warnings(db):
         listing = http("GET", LIST_URL).json()
         if not isinstance(listing, list):
             raise SourceError("SACHET alert list is not a list; the feed format changed")
-        run.fetched, put, matched = len(listing), Upserter(db, run), 0
+        if not listing:
+            # Somewhere in India there is always an alert. Believing an empty list would withdraw
+            # every warning and report "none in force"; failing lets them go stale instead.
+            raise SourceError("SACHET returned an empty alert list")
+        run.fetched, put, matched, opened = len(listing), Upserter(db, run), 0, 0
         for item in listing:
             issuer = item.get("alert_source", "")
             # Another state's own authority cannot be warning about Kumaun. National bodies
@@ -65,6 +69,7 @@ def import_warnings(db):
             if issuer.endswith("SDMA") and "Uttarakhand" not in issuer:
                 continue
             ident = str(item["identifier"])
+            opened += 1
             try:
                 values = parse_alert(http("GET", ALERT_URL, params={"identifier": ident}).text)
             except (SourceError, ET.ParseError, ValueError) as exc:
@@ -76,6 +81,8 @@ def import_warnings(db):
                 put(models.OfficialWarning, "ndma_sachet", ident, data_class=FORECAST,
                     verification_status=OFFICIAL,
                     source_ref=f"{ALERT_URL}?identifier={ident}", **values)
+        if opened and run.rejected == opened:
+            raise SourceError(f"None of the {opened} relevant alerts could be read. {run.message}")
         # Withdrawn early: still inside its validity period but gone from the active list.
         listed = {str(i["identifier"]) for i in listing}
         for old in db.query(models.OfficialWarning).filter(

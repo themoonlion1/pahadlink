@@ -20,7 +20,10 @@ def send_alert(event_id: int, confidence: float, location: str = "Unknown", user
     logger.info(message)
 
     # Append to a local file for demonstration
-    with open("emergency_alerts.log", "a") as f:
-        f.write(message + "\n---\n")
+    try:
+        with open("emergency_alerts.log", "a", encoding="utf-8") as f:
+            f.write(message + "\n---\n")
+    except OSError:
+        logger.warning("could not write emergency_alerts.log")     # read-only folder; the log above still has it
 
     return message

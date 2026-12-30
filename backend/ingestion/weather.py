@@ -62,9 +62,11 @@ def _fetch(url, batch, variables, **params):
     return blocks
 
 
-def _run(db, pipeline, source, url, variables, **params):
+def _run(db, pipeline, source, url, variables, since, **params):
     with import_run(db, pipeline, source, url) as run:
-        todo, put, now = cells(db), Upserter(db, run), now_ist()
+        W = models.WeatherObservation
+        todo, now = cells(db), now_ist()
+        put = Upserter(db, run, only={W: W.timestamp >= datetime.combine(since, datetime.min.time())})
         if not todo:
             raise SourceError("No imported corridors yet. Run the roads pipeline first.")
         for i in range(0, len(todo), BATCH):
@@ -77,11 +79,12 @@ def _run(db, pipeline, source, url, variables, **params):
 
 def import_weather(db, past_days=3, forecast_days=3):
     return _run(db, "weather", "open_meteo", FORECAST_URL, HOURLY + ["visibility"],
-                past_days=past_days, forecast_days=forecast_days)
+                since=now_ist().date() - timedelta(days=past_days + 1), past_days=past_days, forecast_days=forecast_days)
 
 
 def import_weather_history(db, days=30):
     """ERA5-based history. The archive lags real time by several days, hence the end date."""
     end = now_ist().date() - timedelta(days=6)
+    start = end - timedelta(days=days - 1)
     return _run(db, "weather_history", "open_meteo_archive", ARCHIVE_URL, HOURLY,
-                start_date=str(end - timedelta(days=days - 1)), end_date=str(end))
+                since=start, start_date=str(start), end_date=str(end))

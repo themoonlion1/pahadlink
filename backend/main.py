@@ -2,9 +2,10 @@ import logging
 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any
+from sqlalchemy.exc import SQLAlchemyError
+from typing import Annotated, Optional, Dict
 from datetime import datetime
 
 from backend.database import SessionLocal
@@ -13,7 +14,7 @@ from backend.hosting import beta_gate, check_configuration, cors_options, hosted
 from backend.agents.coordinator import CoordinatorAgent
 from backend.agents.emergency import EmergencyAgent
 from backend.provenance import (
-    PILOT, REPORTED, UNVERIFIED, age_hours, data_mode, is_stale, now_ist,
+    IST, PILOT, REPORTED, UNVERIFIED, age_hours, data_mode, is_stale, now_ist,
     provenance_dict, visible)
 
 # Note: offline/relay logic lives in ConnectivityAgent (see the /api/offline/* and
@@ -34,18 +35,22 @@ app.middleware("http")(beta_gate)
 app.add_middleware(GZipMiddleware, minimum_size=2000)
 app.add_middleware(CORSMiddleware, allow_methods=["GET", "POST"], allow_headers=["*"], **cors_options())
 # ========== Pydantic Models ==========
+# Bounded because Postgres rejects numbers and LIMITs that SQLite quietly accepts.
+Id = Annotated[int, Field(ge=0, le=2**31 - 1)]
+Limit = Annotated[int, Query(ge=1, le=200)]
+
 class QueryRequest(BaseModel):
-    origin: str
-    destination: str
+    origin: str = Field(max_length=100)
+    destination: str = Field(max_length=100)
     target_time: Optional[str] = None   # ISO format, e.g., "2026-08-17T08:00:00"
 
 class EmergencyRequest(BaseModel):
-    sensor_data: Dict[str, float]
-    user_id: Optional[int] = None
-    route_id: Optional[int] = None
+    sensor_data: Dict[str, float] = Field(max_length=20)
+    user_id: Optional[Id] = None
+    route_id: Optional[Id] = None
 
 class EmergencyRespondRequest(BaseModel):
-    event_id: int
+    event_id: Id
     action: str  # "confirm" or "cancel"
 
 class HelpRequest(BaseModel):
@@ -54,12 +59,12 @@ class HelpRequest(BaseModel):
     problem_type: str = Field(max_length=50)
     severity: int = Field(ge=1, le=5)
     description: Optional[str] = Field(None, max_length=1000)
-    user_id: Optional[int] = None    
+    user_id: Optional[Id] = None
 
 class OfflineMessageRequest(BaseModel):
     content: str = Field(max_length=1000)
-    sender_id: Optional[int] = None
-    recipient_id: Optional[int] = None
+    sender_id: Optional[Id] = None
+    recipient_id: Optional[Id] = None
 
 class ConnectivitySetStateRequest(BaseModel):
     state: str  # ONLINE, LIMITED, OFFLINE, RELAY_AVAILABLE, NO_RELAY
@@ -70,7 +75,7 @@ class CommunityReportRequest(BaseModel):
     severity: Optional[int] = Field(None, ge=1, le=5)
     origin: Optional[str] = None
     destination: Optional[str] = None
-    user_id: Optional[int] = None
+    user_id: Optional[Id] = None
 
 # ========== Dependency ==========
 def get_db():
@@ -79,6 +84,17 @@ def get_db():
         yield db
     finally:
         db.close()
+
+def parse_time(value):
+    """ISO text -> naive Indian time, which is what every stored timestamp uses."""
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+        return moment.astimezone(IST).replace(tzinfo=None) if moment.tzinfo else moment
+    except (ValueError, OverflowError):
+        raise HTTPException(status_code=400, detail="target_time must be ISO format, e.g. 2026-08-23T08:00:00")
+
 
 # ========== Basic Endpoints ==========
 @app.get("/health")
@@ -118,10 +134,7 @@ def get_all_routes(db=Depends(get_db)):
 @app.post("/api/query")
 def query(request: QueryRequest, db=Depends(get_db)):
     try:
-        target_time = None
-        if request.target_time:
-            target_time = datetime.fromisoformat(request.target_time)
-
+        target_time = parse_time(request.target_time)
         coordinator = CoordinatorAgent(db)
         result = coordinator.query(
             origin=request.origin,
@@ -134,7 +147,7 @@ def query(request: QueryRequest, db=Depends(get_db)):
 
         return result
 
-    except HTTPException:
+    except (HTTPException, SQLAlchemyError):        # database faults: see beta_gate
         raise
     except Exception:
         logger.exception("request failed")      # details go to the log: they can name hosts and SQL
@@ -150,15 +163,15 @@ def transit_board(origin: str, destination: str, target_time: Optional[str] = No
     number carries the evidence behind it (sample_count, data_freshness_hours).
     """
     try:
-        parsed_time = datetime.fromisoformat(target_time) if target_time else None
+        parsed_time = parse_time(target_time)
         coordinator = CoordinatorAgent(db)
         board = coordinator.get_transit_board(
             origin=origin, destination=destination, target_time=parsed_time
         )
         board["places_along_route"] = _places_along(db, origin, destination)
         return board
-    except ValueError:
-        raise HTTPException(status_code=400, detail="target_time must be ISO format, e.g. 2026-08-23T08:00:00")
+    except (HTTPException, SQLAlchemyError):
+        raise
     except Exception:
         logger.exception("request failed")      # details go to the log: they can name hosts and SQL
         raise HTTPException(status_code=500, detail="Something went wrong on the server.")
@@ -293,7 +306,8 @@ def _feed_meta(db, pipeline):
     run = last_success(db, pipeline)
     checked = run.finished_at if run else None
     return {"last_checked": checked.isoformat() if checked else None,
-            "age_hours": age_hours(checked), "stale": is_stale(pipeline, checked)}
+            "age_hours": age_hours(checked), "stale": is_stale(pipeline, checked),
+            "incomplete": bool(run and run.status == "partial")}      # some of it could not be read
 
 
 def _route_or_404(db, origin, destination):
@@ -322,7 +336,7 @@ def get_warnings(origin: Optional[str] = None, destination: Optional[str] = None
 
 @app.get("/api/closures")
 def get_closures(origin: Optional[str] = None, destination: Optional[str] = None,
-                 district: Optional[str] = None, include_open: bool = False, limit: int = 50,
+                 district: Optional[str] = None, include_open: bool = False, limit: Limit = 50,
                  db=Depends(get_db)):
     """Reported road closures. With a corridor, only those matched to it (``basis`` says how)."""
     C = models.RoadClosure
@@ -338,7 +352,7 @@ def get_closures(origin: Optional[str] = None, destination: Optional[str] = None
         query = query.filter(C.district == district)
     if not include_open:
         query = query.filter(C.status.in_(("closed", "partial")))
-    rows = query.order_by(C.closed_at.desc()).limit(min(limit, 200)).all()
+    rows = query.order_by(C.closed_at.desc()).limit(limit).all()
     return {**_feed_meta(db, "closures"), "closures": [{
         "id": c.id, "road_name": c.road_name, "road_type": c.road_type, "district": c.district,
         "km_text": c.km_text, "status": c.status, "closed_at": c.closed_at.isoformat(),
@@ -349,7 +363,7 @@ def get_closures(origin: Optional[str] = None, destination: Optional[str] = None
 
 # ========== Community Reports ==========
 @app.get("/api/community-reports")
-def list_community_reports(limit: int = 10, origin: Optional[str] = None,
+def list_community_reports(limit: Limit = 10, origin: Optional[str] = None,
                            destination: Optional[str] = None, db=Depends(get_db)):
     """Recent community-sourced reports (landslide, fog, taxi/bus sightings, etc.)."""
     route_id = None
@@ -430,7 +444,7 @@ def emergency_respond(request: EmergencyRespondRequest, db=Depends(get_db)):
 
 # ========== Emergency Events List ==========
 @app.get("/api/emergency/events", dependencies=[Depends(simulation_only)])
-def get_emergency_events(db=Depends(get_db), limit: int = 10):
+def get_emergency_events(db=Depends(get_db), limit: Limit = 10):
     events = db.query(models.EmergencyEvent).order_by(models.EmergencyEvent.timestamp.desc()).limit(limit).all()
     return {
         "events": [

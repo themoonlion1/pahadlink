@@ -1,7 +1,12 @@
+import logging
+
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from backend import models
 from backend.agents.hazard import HazardAgent
 from backend.provenance import PILOT, visible
+
+logger = logging.getLogger("pahadlink")
 
 # Approximate coordinates for towns in Uttarakhand
 TOWN_COORDS = {
@@ -77,8 +82,10 @@ def get_route_risk_data(db: Session, origin: str = None, destination: str = None
             # write a RiskAssessment row per route per load. Segments aren't needed here.
             imported = route.dataset == PILOT
             risk = hazard_agent.compute_risk_score(route, persist=False, include_segments=imported)
-        except Exception as e:
-            print(f"Error computing risk for {route.origin}->{route.destination}: {e}")
+        except SQLAlchemyError:
+            raise           # a database fault must not come back as "no roads"
+        except Exception:
+            logger.exception("could not score route %s", route.id)
             continue
         if imported:       # surveyed-by-mappers road line, not a straight line between towns
             lines = [s.pop("geometry") for s in risk["segments"]]

@@ -15,7 +15,7 @@ Terminal 1, from the repository root:
 uvicorn backend.main:app --reload      # http://127.0.0.1:8000
 ```
 
-Terminal 2, from this folder:
+Terminal 2, from this folder (Node 22.18 or newer in the 22 line, or Node 24):
 
 ```bash
 npm install
@@ -44,6 +44,9 @@ Two follow-on details:
 - The backend still sets permissive CORS for any `localhost` port, so calling it directly
   also works if you prefer that.
 
+For the hosted beta the app calls the backend directly at `VITE_API_BASE`, set when it is built
+(`npm run build:hosted` refuses to build without it). See [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
+
 If your backend is not on port 8000, set `VITE_BACKEND_ORIGIN` (see `.env.example`).
 
 ## "The UI loads but there's no data"
@@ -56,16 +59,14 @@ Work through these in order:
    the repository root:
    ```bash
    python -m backend.init_db
-   python -m backend.generate_large_data
-   python -m backend.add_v1_data
-   python -m backend.seed_transit_data
+   python -m scripts.ingest setup                     # needs internet
    ```
 3. **Are cards empty rather than errored?** An empty card with an explanation ("no
    observations recorded for this corridor yet") is the app being honest, not a bug. The
    pilot corridor Almora→Dwarahat deliberately carries only real data, and real weather
-   arrives only once you run the poller:
+   arrives only once you import it:
    ```bash
-   python scripts/poll_open_meteo.py --backfill 3     # needs internet
+   python -m scripts.ingest refresh                   # needs internet
    ```
    No internet, or you just want something on screen? Insert clearly-labelled simulated
    readings instead:
@@ -80,8 +81,10 @@ Work through these in order:
 ## Provenance
 
 Values that could be mistaken for live measurements carry a small chip saying where they
-came from: *measured* (Open-Meteo), *timetable* (published schedule), *community*
-(user reports), *simulated* (generated for demos). Anything simulated says so.
+came from: *observed* (someone recorded it), *reported* (an authority or person stated it), *estimate* and
+*forecast* (weather is always one of these: it is model output, never a reading), or *made-up demo*
+and *simulated demo*. The chip turns red and says *stale* when the data is too old. A value with no
+label says *unlabelled*.
 
 ## Other commands
 

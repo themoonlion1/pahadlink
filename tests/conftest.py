@@ -1,6 +1,10 @@
 import os
 
 import pytest
+
+if os.environ.get("DATABASE_URL"):
+    pytest.exit("DATABASE_URL is set. Remove it first, so that no test can reach the hosted database.", 2)
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker

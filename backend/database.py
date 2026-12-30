@@ -42,7 +42,9 @@ def build_engine(url):
     if url.get_backend_name() == "sqlite":
         return create_engine(url, connect_args={"check_same_thread": False})
     # pre_ping: a hosted database may drop idle connections or restart for maintenance.
-    return create_engine(url, pool_pre_ping=True, pool_recycle=1800, connect_args={"connect_timeout": 10})
+    # hide_parameters: a failed INSERT would otherwise put someone's location in the log.
+    return create_engine(url, pool_pre_ping=True, pool_recycle=1800, hide_parameters=True,
+                         connect_args={"connect_timeout": 10})
 
 
 SQLALCHEMY_DATABASE_URL = resolve_url()

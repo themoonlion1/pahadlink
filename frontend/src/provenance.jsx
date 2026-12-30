@@ -40,6 +40,8 @@ export function DemoBanner({ apiGet }) {
   );
 }
 
+const LEVELS = ["High", "Moderate", "Low"];      // anything else means the score is not usable
+
 // Real road shape, coloured per segment. Plain SVG: no tiles, so it also works offline.
 export function RouteMap({ risk, from, to, height = 208 }) {
   const segments = risk?.segments?.filter((s) => s.line?.length > 1) || [];
@@ -98,7 +100,7 @@ export function SegmentList({ risk }) {
                 km {Math.round(s.start_km)}–{Math.round(s.start_km + s.distance_km)}
                 <span className="font-normal text-slate-500">{s.road_ref ? ` · ${s.road_ref}` : ""} · {s.district || "district unknown"}</span>
               </span>
-              <span className="text-[11px] font-bold whitespace-nowrap" style={{ color: levelColour(s.risk_level) }}>{s.risk_level} · {s.risk_score}</span>
+              <span className="text-[11px] font-bold whitespace-nowrap" style={{ color: levelColour(s.risk_level) }}>{s.risk_level}{LEVELS.includes(s.risk_level) ? ` · ${s.risk_score}` : ""}</span>
             </span>
             {open === s.segment_index && (
               <span className="block mt-2">

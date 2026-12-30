@@ -1,6 +1,7 @@
-from backend.database import SessionLocal
+from backend.database import SessionLocal, require_local_database
 from backend.agents.emergency import EmergencyAgent
 
+require_local_database()      # writes test rows
 db = SessionLocal()
 agent = EmergencyAgent(db)
 

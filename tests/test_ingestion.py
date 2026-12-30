@@ -183,6 +183,20 @@ def test_cap_alert_is_matched_by_district_code_and_converted_to_ist():
     assert warnings_feed.parse_alert(_cap(kind="Cancel"))["expires_at"] == datetime(2026, 7, 1, 10, 0)
 
 
+@pytest.mark.parametrize("listing", [[], [{"identifier": 1, "alert_source": "IMD"}]])
+def test_unreadable_warning_feed_is_a_failure_not_an_all_clear(db_session, monkeypatch, listing):
+    """No alerts at all, or none that parse: existing warnings must stay in force."""
+    monkeypatch.setattr(warnings_feed, "http", lambda m, url, params=None, **k:
+                        Reply(text="<broken") if params else Reply(listing))
+    db_session.add(models.OfficialWarning(event="Rain", source="ndma_sachet", external_id="old",
+                                          expires_at=now_ist() + timedelta(hours=5)))
+    db_session.commit()
+    with pytest.raises(SourceError):
+        warnings_feed.import_warnings(db_session)
+    assert db_session.query(models.OfficialWarning).one().expires_at > now_ist()
+    assert db_session.query(models.ImportRun).one().status == "failed"
+
+
 def test_one_unreadable_alert_makes_the_run_partial_not_silent(db_session, monkeypatch):
     listing = [{"identifier": 1, "alert_source": "Uttarakhand SDMA"}, {"identifier": 2, "alert_source": "IMD"},
                {"identifier": 3, "alert_source": "Punjab SDMA"}]
