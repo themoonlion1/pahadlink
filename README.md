@@ -239,6 +239,7 @@ PL-V1/
 │   ├── verify_phase1.py           # Phase 1 done-criteria check
 │   └── apply_phase1_sqlite.py     # stdlib-only mirror (no SQLAlchemy needed)
 ├── vercel_app.py, vercel.json, pyproject.toml   # the API on Vercel
+├── neon.ts, package.json          # Neon database settings, for the `neon` command line only
 ├── render.yaml                    # paid fallback: API, Postgres, scheduled refresh
 ├── requirements-backend.txt       # pinned, for the hosted API only
 ├── requirements.txt

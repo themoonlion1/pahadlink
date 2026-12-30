@@ -1,5 +1,6 @@
-# Runs one job on the hosted (Neon) database. It asks for the address, shows it as dots, never saves
-# or prints it, and forgets it when the job ends.
+# Runs one job on the hosted (Neon) database. The address comes from DATABASE_URL_UNPOOLED in .env.local
+# (written by `neon deploy`, ignored by git). Without that file it asks, and shows the address as dots.
+# It is never printed, and is forgotten when the job ends.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\hosted.ps1 copy-preview   what would be copied
 #   powershell -ExecutionPolicy Bypass -File scripts\hosted.ps1 copy           first copy, into an empty database
@@ -23,8 +24,18 @@ $jobs = @{
 $code = 1
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-    $secret = Read-Host "Neon connection string (direct, not pooled)" -AsSecureString
-    $address = [System.Net.NetworkCredential]::new("", $secret).Password.Trim()
+    $address = ""
+    if (Test-Path .env.local) {
+        $line = Get-Content .env.local | Where-Object { $_ -match "^DATABASE_URL_UNPOOLED=" } | Select-Object -First 1
+        if ($line) {
+            $address = ($line -replace "^DATABASE_URL_UNPOOLED=", "").Trim().Trim('"', "'")
+            Write-Host "Using the Neon address in .env.local"
+        }
+    }
+    if (-not $address) {
+        $secret = Read-Host "Neon connection string (direct, not pooled)" -AsSecureString
+        $address = [System.Net.NetworkCredential]::new("", $secret).Password.Trim()
+    }
     if ($address -notmatch "^postgres(ql)?://") {
         Write-Host "That is not a connection string. It starts with postgresql://"
     }
@@ -40,7 +51,7 @@ try {
 }
 finally {
     Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
-    Remove-Variable address, secret -ErrorAction SilentlyContinue
+    Remove-Variable address, secret, line -ErrorAction SilentlyContinue
     Pop-Location
 }
 exit $code

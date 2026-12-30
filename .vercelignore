@@ -1,3 +1,7 @@
 # Read by Vercel only. The full local list (dashboard, model training) must not be installed there:
 # pyproject.toml has the short one.
 /requirements.txt
+# The Neon command-line setup. With these, Vercel could take the API for a Node project.
+/package.json
+/package-lock.json
+/neon.ts

@@ -57,6 +57,20 @@ The repository is public, so everything you push is too.
 
 Don't paste either into a chat, a file or a command.
 
+**With the Neon command line instead** (this is how the current database was set up): `npm i -g neon@latest`,
+then `neon init` and `neon deploy` in the project folder. `neon.ts` holds the 0.25 CU cap. Both addresses land in
+`.env.local`, which git ignores: `DATABASE_URL` is the pooled one and `DATABASE_URL_UNPOOLED` the direct one.
+`scripts\hosted.ps1` then uses the direct one by itself instead of asking.
+
+`.env.local` is for this computer only. Vercel never sees it, so step 4 still needs `DATABASE_URL`.
+Normal local use ignores it too and stays on SQLite. To run the hosted app here, on the **real** Neon data:
+
+```powershell
+$env:PAHADLINK_BETA_CODE = Read-Host "Access code"; $env:PAHADLINK_CORS_ORIGINS = "https://example.invalid"
+.\venv\Scripts\python.exe -m uvicorn vercel_app:app --env-file .env.local
+Remove-Item Env:PAHADLINK_BETA_CODE, Env:PAHADLINK_CORS_ORIGINS
+```
+
 ## 3. Copy your data
 
 ```powershell
@@ -64,7 +78,7 @@ Don't paste either into a chat, a file or a command.
 .\venv\Scripts\python.exe -m backend.migrate_real_data
 .\venv\Scripts\python.exe -m scripts.ingest refresh
 
-# Then Neon. Paste the address WITHOUT -pooler when asked.
+# Then Neon. If it asks, paste the address WITHOUT -pooler.
 powershell -ExecutionPolicy Bypass -File scripts\hosted.ps1 copy-preview
 powershell -ExecutionPolicy Bypass -File scripts\hosted.ps1 copy
 ```
@@ -138,7 +152,7 @@ To put it on the home screen: Chrome **⋮ → Add to Home screen**; Safari **Sh
 ## Running it
 
 **Weather goes stale after 6 hours**, and the app then shows *Insufficient data*. That is honest, not broken.
-Before a testing session, run this (direct address again):
+Before a testing session, run this:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\hosted.ps1 refresh

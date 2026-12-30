@@ -45,3 +45,7 @@ data/field/
 *.dump
 *.dir.tar.gz
 *.db-*
+
+# Neon command-line setup: which project this folder is linked to, and its packages
+.neon
+node_modules/

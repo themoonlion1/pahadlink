@@ -1062,6 +1062,7 @@ function SOSScreen({ onBack }) {
   const [holding, setHolding] = useState(false);
   const [progress, setProgress] = useState(0);
   const [sent, setSent] = useState(false);
+  const [released, setReleased] = useState(false);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -1112,7 +1113,12 @@ function SOSScreen({ onBack }) {
     rafRef.current = requestAnimationFrame(step);
   };
   const stop = () => {
-    if (sent) return;
+    if (sent) {
+      // The button stays until the finger is gone, and a little longer for the tap that follows.
+      // Otherwise that tap lands on whatever took its place: Close, or a provider's phone number.
+      setTimeout(() => setReleased(true), 400);
+      return;
+    }
     cancelAnimationFrame(rafRef.current);
     setHolding(false);
     setProgress(0);
@@ -1141,7 +1147,7 @@ function SOSScreen({ onBack }) {
         <p className="text-white text-base font-bold mt-2">{t(sent ? "Call now. Nobody has been contacted" : "In danger? Call directly:")}</p>
         <EmergencyNumbers />
 
-        {!sent ? (
+        {!released && (
           <>
             <p className="text-amber-300 text-sm mt-6">{t("This button does not alert anyone. It only lists nearby hospitals and clinics.")}</p>
             <button
@@ -1160,9 +1166,10 @@ function SOSScreen({ onBack }) {
               </svg>
               <span className="relative w-20 h-20 rounded-full bg-red-600 flex items-center justify-center text-white font-extrabold text-lg">SOS</span>
             </button>
-            <p className="text-slate-300 text-sm mt-4">{t(holding ? "Release to cancel" : "Press and hold for 3 seconds")}</p>
+            <p className="text-slate-300 text-sm mt-4">{sent ? "" : t(holding ? "Release to cancel" : "Press and hold for 3 seconds")}</p>
           </>
-        ) : sending ? (
+        )}
+        {!sent ? null : sending ? (
           <>
             <Loader2 className="w-10 h-10 text-white animate-spin mt-8 mb-3" />
             {/* This only looks up a list. It must not read as an alert on its way to someone. */}
